@@ -40,7 +40,8 @@ fn halves<AB: AirBuilder, X: Clone + Into<AB::Expr>>(bits: &[X; 32]) -> (AB::Exp
     let mut lo = AB::Expr::ZERO;
     let mut hi = AB::Expr::ZERO;
     for b in 0..16 {
-        let weight = AB::Expr::from_u32(1 << b);
+        // Keep weights in the base field even at an extension-field opening.
+        let weight = AB::F::from_u32(1 << b);
         lo += bits[b].clone().into() * weight.clone();
         hi += bits[16 + b].clone().into() * weight;
     }
@@ -86,11 +87,12 @@ impl<AB: InteractionBuilder> Air<AB> for HashAir {
         let n = main.next_slice();
         let e = |x: AB::Var| -> AB::Expr { x.into() };
         let base: AB::Expr = builder.public_values()[0].into();
-        let c16 = AB::Expr::from_u32(1 << 16);
+        let c16 = AB::F::from_u32(1 << 16);
 
         // H1
-        for &bit in &l[A..C] {
-            builder.assert_bool(bit);
+        const { assert!((C - A).is_multiple_of(32)) };
+        for &bits in l[A..C].as_chunks::<32>().0 {
+            builder.assert_bools(bits);
         }
         for i in [FIV, FIC, FF, PC1, PC2, PA, OUT] {
             builder.assert_bool(l[i]);
@@ -126,10 +128,20 @@ impl<AB: InteractionBuilder> Air<AB> for HashAir {
         builder.assert_zero(e(l[PA]) * (AB::Expr::ONE - l[S] - l[S + 2]));
         builder.assert_zero(e(l[OUT]) * (AB::Expr::ONE - l[FF]));
         builder.assert_zero(e(l[PC1]) * l[PC2]);
+        // Pack each A/E word once. Four slots back from the target is
+        // the same slot of the current row. These expressions also feed
+        // the IV, carry, feed-forward and digest constraints.
+        let limbs = |row: &[AB::Var]| {
+            [A, E].map(|base| {
+                core::array::from_fn::<_, 4, _>(|k| halves::<AB, _>(&word(row, base, k)))
+            })
+        };
+        let cur = limbs(l);
+        let next = limbs(n);
         // H6
         for k in 0..4 {
-            for (x, base) in [(0usize, A), (1usize, E)] {
-                let (lo, hi) = halves::<AB, _>(&word(l, base, k));
+            for (x, slots) in cur.iter().enumerate() {
+                let (lo, hi) = slots[k].clone();
                 let iv = IV[if x == 0 { 3 - k } else { 7 - k }];
                 builder.assert_zero(e(l[FIV]) * (lo.clone() - AB::Expr::from_u32(iv & 0xffff)));
                 builder.assert_zero(e(l[FIV]) * (hi.clone() - AB::Expr::from_u32(iv >> 16)));
@@ -154,7 +166,7 @@ impl<AB: InteractionBuilder> Air<AB> for HashAir {
             .when_last_row()
             .assert_zero(en.clone() + l[FIV] + l[FIC]);
 
-        receive::<AB>(builder, l, n);
+        receive::<AB>(builder, l, n, &cur);
         // H10
         let mut b = builder.when_transition();
 
@@ -186,9 +198,9 @@ impl<AB: InteractionBuilder> Air<AB> for HashAir {
         // H11
         let carry = inside + n[FIC];
         for k in 0..4 {
-            for (x, base) in [(0usize, A), (1usize, E)] {
-                let (lo, hi) = halves::<AB, _>(&word(l, base, k));
-                let (nlo, nhi) = halves::<AB, _>(&word(n, base, k));
+            for x in 0..2 {
+                let (lo, hi) = cur[x][k].clone();
+                let (nlo, nhi) = next[x][k].clone();
                 b.assert_zero(n0.clone() * (n[hc(k, x, 0)] - lo.clone()));
                 b.assert_zero(n0.clone() * (n[hc(k, x, 1)] - hi.clone()));
                 b.assert_zero(carry.clone() * (n[hc(k, x, 0)] - l[hc(k, x, 0)]));
@@ -206,16 +218,14 @@ impl<AB: InteractionBuilder> Air<AB> for HashAir {
             let a1 = back(l, n, A, k, 1);
             let a2 = back(l, n, A, k, 2);
             let a3 = back(l, n, A, k, 3);
-            let a4 = back(l, n, A, k, 4);
             let e1 = back(l, n, E, k, 1);
             let e2 = back(l, n, E, k, 2);
             let e3 = back(l, n, E, k, 3);
-            let e4 = back(l, n, E, k, 4);
-            let (anl, anh) = halves::<AB, _>(&word(n, A, k));
-            let (enl, enh) = halves::<AB, _>(&word(n, E, k));
+            let (anl, anh) = next[0][k].clone();
+            let (enl, enh) = next[1][k].clone();
             let (wnl, wnh) = halves::<AB, _>(&word(n, W, k));
-            let (a4l, a4h) = halves::<AB, _>(&a4);
-            let (e4l, e4h) = halves::<AB, _>(&e4);
+            let (a4l, a4h) = cur[0][k].clone();
+            let (e4l, e4h) = cur[1][k].clone();
             let (s1l, s1h) = halves::<AB, _>(&sigma::<AB>(&e1, 6, 11, 25, false));
             let (chl, chh) = halves::<AB, _>(&ch::<AB>(&e1, &e2, &e3));
             let (s0l, s0h) = halves::<AB, _>(&sigma::<AB>(&a1, 2, 13, 22, false));
@@ -224,8 +234,8 @@ impl<AB: InteractionBuilder> Air<AB> for HashAir {
             let mut kh = AB::Expr::ZERO;
             for r in 0..16 {
                 let kv = K[4 * r + k];
-                kl += e(n[S + r]) * AB::Expr::from_u32(kv & 0xffff);
-                kh += e(n[S + r]) * AB::Expr::from_u32(kv >> 16);
+                kl += n[S + r] * AB::F::from_u32(kv & 0xffff);
+                kh += n[S + r] * AB::F::from_u32(kv >> 16);
             }
             let q = |eq: usize, limb: usize| -> AB::Expr {
                 let v = e(n[cc(k, eq, limb, 0)]).double() + n[cc(k, eq, limb, 1)];
@@ -283,7 +293,14 @@ impl<AB: InteractionBuilder> Air<AB> for HashAir {
     }
 }
 
-fn receive<AB: InteractionBuilder>(builder: &mut AB, cur: &[AB::Var], next: &[AB::Var]) {
+type Limbs<E> = [[(E, E); 4]; 2];
+
+fn receive<AB: InteractionBuilder>(
+    builder: &mut AB,
+    cur: &[AB::Var],
+    next: &[AB::Var],
+    limbs: &Limbs<AB::Expr>,
+) {
     let pc = cur[PC1] + cur[PC2] * AB::Expr::TWO;
     let idx = pc * AB::Expr::from_u32(3);
     let piece_idx = idx.clone() + cur[S + 2];
@@ -308,10 +325,9 @@ fn receive<AB: InteractionBuilder>(builder: &mut AB, cur: &[AB::Var], next: &[AB
     }
     aligned.push(AB::Expr::ZERO);
     shifted.push(bytes[31].clone());
-    for offset in [A, E] {
-        for k in (0..4).rev() {
-            let (lo, hi) = halves::<AB, _>(&word(cur, offset, k));
-            digest.extend([hi, lo]);
+    for slots in limbs {
+        for (lo, hi) in slots.iter().rev() {
+            digest.extend([hi.clone(), lo.clone()]);
         }
     }
     digest.push(AB::Expr::ZERO);

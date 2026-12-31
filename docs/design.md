@@ -1105,11 +1105,11 @@ Both test runs are reproducible from their seeds. Their outputs (`main-run.txt`,
 ## 18. Open questions, with recommended defaults
 
 1. **Security target and height support.** Require at least 100 bits in the applicable proven-model calculation. Use equal heights with the current calculator. Qualify mixed-height proving separately. Default to quintic BabyBear, 1/4 and 90 queries.
-2. **Commitment choice.** Use the SHA-256 components of section 5 for native verification. Evaluate Poseidon2 separately if recursion becomes a requirement.
+2. **Commitment choice.** Keep SHA-256 for the RSMT, inclusion proofs and current STARK. The [SP1 experiment](measurements.md#sp1-aggregation) measures the verifier with SHA-256 precompiles. Compare any alternative internal STARK commitment on total native and recursive proving time. Keep that experiment separate from the deployed tree.
 3. **Transmission policy.** When protocol rules permit either representation, send the smaller valid encoding. Use the actual serialized size, since proof bytes change at height boundaries.
 4. **Other tau lengths.** Use the native envelope outside [2^16,2^32). A future profile can support canonical alternative suffixes with different constant tuples.
 5. **Non-32-byte values and transaction hashes.** Keep them outside this compression profile and follow the existing native format rules.
-6. **Verifier integration.** Prefer the Rust verifier behind a narrow, versioned interface. If the root chain needs a Go port, require identical transcripts, encodings and acceptance vectors.
+6. **Verifier integration.** Prefer the Rust verifier behind a narrow, versioned interface. If the root chain needs a Go port, require identical transcripts, encodings and acceptance vectors. The [single-shard SP1 benchmark](../benchmarks/sp1/README.md) reuses the verifier with an embedded, build-checked layout. An integration must authenticate its own key, headers, roots and accepted profiles.
 7. **Field.** Retain BabyBear. The measured KoalaBear variant offers no clear timing advantage and has a lower two-adicity.
 8. **Splitting.** Keep one proof per signed round. Use disjoint whole-family instances within it. Defer independent segments until the boundary protocol and aggregation are implemented.
 9. **Release.** Pin the reviewed revision selected under section 15. Do not select by version number alone.

@@ -143,6 +143,27 @@ fn empty_rounds_preserve_root_presence() {
 }
 
 #[test]
+fn hash_limit_selects_a_taller_wire_proof_directly() {
+    let (env, statement) = genesis(19);
+    for (limit, height, hashes) in [(1, 2048, 1), (2, 1024, 2), (4, 512, 4)] {
+        let out =
+            prover::prove_with_hash_limit(&env, statement, Rate::Quarter, None, limit).unwrap();
+        let shape = out.shape.unwrap();
+        assert_eq!((shape.height(), shape.hashes()), (height, hashes));
+        verify(&out.bytes, statement, Rate::Quarter).unwrap();
+    }
+    for limit in [0, 5] {
+        assert!(
+            prover::prove_with_hash_limit(&env, statement, Rate::Quarter, None, limit).is_err()
+        );
+    }
+    assert!(matches!(
+        prover::prove_with_hash_limit(&env, statement, Rate::Quarter, Some(1), 1),
+        Err(prover::Error::ProofLimit)
+    ));
+}
+
+#[test]
 fn one_to_four_instances_and_proof_limits() {
     for (n, k) in [(1, 1), (7, 2), (13, 3), (19, 4)] {
         let (env, s) = genesis(n);

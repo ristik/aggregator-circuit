@@ -1,0 +1,23 @@
+[package]
+name = "rsmt-sp1-guest"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Keep the serial guest and its precompile patches independent of the parallel prover.
+[workspace]
+
+[dependencies]
+sp1-zkvm = { version = "=6.10.0", features = ["verify"] }
+native = { path = "../../../crates/native" }
+verifier = { path = "../../../crates/verifier", features = ["compiled-setup"] }
+sha2 = "=0.11.0"
+
+[build-dependencies]
+verifier = { path = "../../../crates/verifier", features = ["compiled-setup"] }
+
+[profile.release.build-override]
+opt-level = 2
+
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", tag = "patch-sha2-0.11.0-sp1-6.10.0" }

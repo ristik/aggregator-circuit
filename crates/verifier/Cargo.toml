@@ -6,6 +6,7 @@ publish.workspace = true
 
 [features]
 mixed-height = []
+compiled-setup = []
 
 [dependencies]
 native.workspace = true
