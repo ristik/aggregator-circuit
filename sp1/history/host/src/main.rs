@@ -2,6 +2,8 @@
 mod replay;
 #[path = "../../shared.rs"]
 mod shared;
+#[cfg(test)]
+mod tests;
 
 use bincode::Options;
 use history::{Chain, Digest, Entry, NetworkState};
