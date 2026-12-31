@@ -10,7 +10,7 @@ hash-air.workspace = true
 tree-air.workspace = true
 verifier.workspace = true
 p3-baby-bear.workspace = true
-p3-batch-stark.workspace = true
+p3-batch-stark = { workspace = true, features = ["parallel"] }
 p3-field.workspace = true
 p3-matrix.workspace = true
 sha2.workspace = true

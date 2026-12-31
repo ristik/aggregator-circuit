@@ -488,6 +488,9 @@ dependencies = [
 name = "p3-maybe-rayon"
 version = "0.8.0"
 source = "git+https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737b681774186cd283b1fd2d8e493655c82"
+dependencies = [
+ "rayon",
+]
 
 [[package]]
 name = "p3-mds"

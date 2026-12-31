@@ -131,6 +131,7 @@ fn scan(body: &[u8], shape: Shape) -> Result<(), Error> {
         reader.expect(1)?;
         reader.vector(main, EXT)?;
         reader.expect(0)?;
+        reader.expect(0)?;
         reader.expect(2)?;
         for _ in 0..2 {
             reader.vector(EXT, EXT)?;
@@ -147,16 +148,18 @@ fn scan(body: &[u8], shape: Shape) -> Result<(), Error> {
         reader.commitment()?;
     }
     reader.vector(folds.len(), 1)?;
+    // PCS input order differs from the order of the commitment fields.
+    // The pinned prover opens main, quotient chunks, then permutation.
     reader.expect(3)?;
     for batch in 0..3 {
         reader.expect(queries)?;
         for _ in 0..queries {
-            reader.expect(if batch == 2 { count * 2 } else { count })?;
+            reader.expect(if batch == 1 { count * 2 } else { count })?;
             for i in 0..count {
                 let (main, perm) = widths(i);
                 match batch {
                     0 => reader.vector(main, 1)?,
-                    1 => reader.vector(perm, 1)?,
+                    2 => reader.vector(perm, 1)?,
                     _ => {
                         reader.vector(EXT, 1)?;
                         reader.vector(EXT, 1)?;
