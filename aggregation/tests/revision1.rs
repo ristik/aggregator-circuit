@@ -1,5 +1,6 @@
-//! The Tree and Hash rules shared with revision 1, compared by evaluation at
-//! random rows. Revision 1 uses another Plonky3 version, so its source files are
+//! Regression test for the Tree and Hash rules shared with revision 1: their values
+//! agree at four pairs of pseudorandom rows. Lookup entries are compared as one list
+//! of values, without bus names, weights and grouping. Revision 1 uses another Plonky3 version, so its source files are
 //! compiled here against the version of this workspace.
 #![allow(dead_code, unused_imports, clippy::duplicate_mod)]
 

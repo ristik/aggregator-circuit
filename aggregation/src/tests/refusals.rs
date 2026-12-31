@@ -1,6 +1,7 @@
 //! Wrong spans with an otherwise consistent witness, and inputs that `prove` returns.
 use super::{shard::*, *};
-use crate::{Digest, Entry, Error, hash_air, prove, trace::Change};
+use crate::trace::{Change, operations};
+use crate::{Digest, Entry, Error, hash_air, prove};
 use hash_air::{Block, Family, Packing};
 use p3_field::PrimeCharacteristicRing;
 
@@ -153,6 +154,42 @@ fn values_of_31_bytes() {
     refuse("opened leaf", t);
 }
 
+/// Tree proofs are measured before they are decoded into memory.
+#[test]
+fn bounded_decoding() {
+    for step in steps(shard(ROOT), 3, 40) {
+        let count = input(std::slice::from_ref(&step)).changes[0].env.ops.len();
+        assert_eq!(operations(&step.proof, count), Ok(count));
+        assert_eq!(operations(&step.proof, count - 1), Err(Error::Capacity));
+        for cut in 0..step.proof.len() {
+            // A cut between two operations leaves a shorter proof.
+            let n = operations(&step.proof[..cut], count);
+            assert!(n == Err(Error::Envelope) || n.is_ok_and(|n| (40..count).contains(&n)));
+        }
+    }
+    let item = [&[7; 32][..], &[0, 32], &[7; 32]].concat();
+    let long = [&[7; 32][..], &[0, 33], &[7; 33]].concat();
+    let one = [0, 0, 0, 1];
+    let cases = [
+        // All leaves, then all operations have to fit.
+        ([0, 0, 0, 9].to_vec(), Err(Error::Capacity)),
+        ([&one[..], &item, &[1; 9]].concat(), Err(Error::Capacity)),
+        ([&one[..], &item, &[1; 8]].concat(), Ok(8)),
+        // More leaves than operations, values of 33 bytes, an unknown operation.
+        ([&one[..], &item].concat(), Err(Error::Envelope)),
+        ([&one[..], &long, &[1]].concat(), Err(Error::Envelope)),
+        (
+            [&one[..], &item, &[4], &long].concat(),
+            Err(Error::Envelope),
+        ),
+        ([&one[..], &item, &[5]].concat(), Err(Error::Envelope)),
+        ([&one[..], &item, &[4], &item, &[1]].concat(), Ok(2)),
+    ];
+    for (i, (proof, expected)) in cases.into_iter().enumerate() {
+        assert_eq!(operations(&proof, 8), expected, "case {i}");
+    }
+}
+
 #[test]
 fn inputs_that_prove_returns() {
     let steps = steps(shard(ROOT), 9, 1);
@@ -181,5 +218,8 @@ fn inputs_that_prove_returns() {
     assert_eq!(call(&|_, _, c| c[0].1 = vec![0; 4]), Some(Error::Envelope));
     let many = |c: &mut Vec<(Entry, Vec<u8>)>| *c = vec![c[0].clone(); 1100];
     assert_eq!(call(&|_, _, c| many(c)), Some(Error::Capacity));
+    // Far more operations than rows, behind a valid batch.
+    let flood = |c: &mut Vec<(Entry, Vec<u8>)>| c[1].1.resize(1 << 20, 1);
+    assert_eq!(call(&|_, _, c| flood(c)), Some(Error::Capacity));
     assert_eq!(call(&|s, _, _| s.leaves = u64::MAX), Some(Error::Overflow));
 }

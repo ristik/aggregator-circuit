@@ -79,6 +79,7 @@ impl Input {
             {
                 return Err(Error::Statement);
             }
+            rows += operations(proof, limit - rows)?;
             let env = Envelope::decode(proof).map_err(|_| Error::Envelope)?;
             if env.batch.iter().any(|(key, _)| !start.shard.contains(key)) {
                 return Err(Error::Statement);
@@ -91,10 +92,6 @@ impl Input {
             };
             if !env.in_profile(statement) {
                 return Err(Error::Envelope);
-            }
-            rows += env.ops.len();
-            if rows > limit {
-                return Err(Error::Capacity);
             }
             leaves = u64::checked_add(leaves, statement.n.into()).ok_or(Error::Overflow)?;
             (round, time, root) = (entry.round, entry.time, entry.root);
@@ -117,6 +114,45 @@ impl Input {
         witness.trees(self)?;
         Ok((end, witness.assemble(self.start, end)?))
     }
+}
+
+/// Count the operations of a tree proof before it is decoded into memory. At most
+/// `budget` operations are read, and there cannot be more leaves than operations.
+pub(crate) fn operations(mut proof: &[u8], budget: usize) -> Result<usize, Error> {
+    let mut take = |n| proof.split_off(..n).ok_or(Error::Envelope);
+    let leaves = take(4)?.iter().fold(0, |n, &b| n << 8 | usize::from(b));
+    if leaves > budget {
+        return Err(Error::Capacity);
+    }
+    // Keys and values have 32 bytes, and a value has its length in front.
+    let leaf = |item: &[u8]| item[32..34] == [0, 32];
+    for _ in 0..leaves {
+        if !leaf(take(66)?) {
+            return Err(Error::Envelope);
+        }
+    }
+    let mut count = 0;
+    while let Ok(tag) = take(1) {
+        count += 1;
+        if count > budget {
+            return Err(Error::Capacity);
+        }
+        let valid = match tag[0] {
+            0 => take(32).is_ok(),
+            1 => true,
+            2 => take(1).is_ok(),
+            3 => take(97).is_ok(),
+            4 => leaf(take(66)?),
+            _ => false,
+        };
+        if !valid {
+            return Err(Error::Envelope);
+        }
+    }
+    if leaves > count {
+        return Err(Error::Envelope);
+    }
+    Ok(count)
 }
 
 fn sha(message: &[u8]) -> Digest {
@@ -384,7 +420,10 @@ impl Witness {
         let tape = change
             .env
             .trace(change.statement, height, true)
-            .map_err(|_| Error::Envelope)?;
+            .map_err(|e| match e {
+                native::Error::Allocation => Error::Internal,
+                _ => Error::Envelope,
+            })?;
         let offset = self.families.len() as u32;
         let families = tape.families.iter().map(|f| family(&f.message));
         self.families.extend(families);

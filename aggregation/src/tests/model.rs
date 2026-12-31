@@ -1,4 +1,5 @@
-//! The tables equal those of the separate model in `model/spans.py`.
+//! End, public values and the used History and Tree rows equal those of the separate
+//! model in `model/spans.py`. Hash tables and padding are not compared.
 use super::{omit::Omit, shard::*, spans::*, *};
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use serde_json::Value;

@@ -1,6 +1,8 @@
-//! Each case is refused by the circuit and accepted without the named rule, with
-//! the same tables and public values. Some cases only damage a cell of a valid
-//! span. They show that the rule acts, not that a wrong span would pass without it.
+//! Every case checked by `needed` is refused by the circuit and accepted without the
+//! named rule, with the same tables and public values. Some of these only damage a
+//! cell of a valid span. They show that the rule acts, not that a wrong span would
+//! pass without it. The carry and the two list steps, which do not use `needed`, only
+//! check that the proof is refused and which rule fails.
 use super::{omit::Omit, shard::*, *};
 use crate::{hash_air, tree_air::*};
 use Table::{Hash, History, Tree};
@@ -287,7 +289,7 @@ fn list_messages() {
         t.tables[2].values[last + column] = F::ONE;
         needed(label, rules(Hash, [number]), t);
     }
-    // These two change the message index too, so only the rows are compared.
+    // These two change the message index too, so leaving out the rule is not enough.
     for (label, number, step) in [("first step", 544, 0), ("next step", 543, 1)] {
         let mut t = fill(&span(2, 3));
         t.tables[2]

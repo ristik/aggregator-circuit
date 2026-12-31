@@ -2,7 +2,7 @@
 
 One proof for a whole run of consecutive changes of one shard. It replaces the plain tree proofs of these changes, and [adjacent proofs join](#public-values) by comparing public values. It is the base layer for aggregation over time and over shards. The wrapping circuit is not part of this directory.
 
-The [one-round proof](../README.md) is separate. A root node checks it for every round and needs no history for that. The span circuit needs the history state, so it is meant for provers of checkpoints. It has its own workspace because it uses a later Plonky3 (0.9.0-rc.2), KoalaBear with its quintic extension, and Poseidon2 for commitments and transcript. The application hashes remain SHA-256, exactly as in the [history checker](../crates/history/README.md).
+The [one-round proof](../README.md) is separate. A root node can check it for every round without any history. The span circuit needs the history state, so it is meant for provers of checkpoints. It has its own workspace because it uses a later Plonky3 (0.9.0-rc.2), KoalaBear with its quintic extension, and Poseidon2 for commitments and transcript. The application hashes remain SHA-256, exactly as in the [history checker](../crates/history/README.md).
 
 ## Statement
 
@@ -49,11 +49,18 @@ History opens the list of peaks, takes one pass of 65 rows for each change and c
 |2^14|4|100 changes with one leaf each, or 250 leaves in one change|
 |2^16|4|1,000 leaves in one change|
 
-Split a longer span at any change.
+A longer span can be split between any two changes that fit on their own. One change that does not fit cannot be split here. The upper limits are 1,006 changes, 65,536 tree operations, and four Hash tables of 65,536 rows, into which whole messages are packed.
+
+`prove` measures each tree proof against the rows that are left before it decodes it, and returns `Capacity` for too many operations. `verify` returns a panic as an error only if the final binary is built with `panic = "unwind"`. Aborts and exhausted memory are not caught.
 
 ## Measurements
 
-Apple M5 Pro (24 GB), Rust 1.101.0, median of five runs from an empty tree on a machine in use. Proving includes filling the tables and the final check. Reproduce with `cargo test --release -- --ignored --nocapture measure`.
+Apple M5 Pro (24 GB), Rust 1.101.0, median of five runs from an empty tree on a machine in use. Proving includes filling the tables and the final check. The two columns are separate runs:
+
+```
+RAYON_NUM_THREADS=6 cargo test --release -- --ignored --nocapture measure
+RAYON_NUM_THREADS=1 cargo test --release -- --ignored --nocapture measure
+```
 
 |Changes x leaves|Layout|Prove, six threads|Prove, one thread|Verify|Proof|
 |---|---|---:|---:|---:|---:|
@@ -65,12 +72,17 @@ Apple M5 Pro (24 GB), Rust 1.101.0, median of five runs from an empty tree on a 
 
 ## Tests
 
-`cargo test` takes about one minute with four threads on the same machine. The tests submit wrong witnesses to the prover and let the verifier decide:
+`cargo test` takes about one minute with four threads on the same machine.
 
-- [`spans`](src/tests/spans.rs): the checker's vectors, small profiles, 12 real changes, resumed spans, limits, all layouts and their encoding,
-- [`refusals`](src/tests/refusals.rs): wrong entries, sequences, starts and messages,
-- [`deletion`](src/tests/deletion.rs): cases that are refused, and accepted once the named rules are left out by [a wrapper around the builder](src/tests/omit.rs). Some only damage a cell of a valid span: they show that a rule acts, not that a wrong span would pass without it,
-- [`recombine`](src/tests/recombine.rs): wrong histories made of valid parts. The checker is the judge,
-- [`control`](src/tests/control.rs): exhaustive listings of the row sequences that the control rules allow,
-- [`model`](src/tests/model.rs): History and Tree tables equal to those of a [separate model](model/spans.py) in Python. It does not cover the Hash tables,
-- [`revision1`](tests/revision1.rs): the rules shared with the one-round proof are the same.
+These tests make proofs and let the verifier decide, also about wrong witnesses:
+
+- [`spans`](src/tests/spans.rs): the checker's vectors, small profiles, changes of different sizes, 12 real changes, resumed spans, limits, all layouts and their encoding,
+- [`refusals`](src/tests/refusals.rs): wrong entries, sequences, starts and messages, and inputs that `prove` returns with an error,
+- [`deletion`](src/tests/deletion.rs): witnesses that are refused, and in most cases accepted once the named rules are left out by [a wrapper around the builder](src/tests/omit.rs). Some only damage a cell of a valid span: they show that a rule acts, not that a wrong span would pass without it. Three cases only check the refusal and the rule that fails.
+
+These check rows, lookups or tables without a proof:
+
+- [`recombine`](src/tests/recombine.rs): 600 histories made of valid parts, many of them wrong. The circuit's rows and lookups must refuse what the checker refuses,
+- [`control`](src/tests/control.rs): listings of selected control columns. History has 196 kinds of rows, Hash covers row types and block flags, and Tree has 148 tapes of up to nine rows. The listing supplies the adjacency and stack behavior itself,
+- [`model`](src/tests/model.rs): end states, public values and the used History and Tree rows of 16 spans equal those of a [separate model](model/spans.py) in Python. Hash tables and padding are not compared,
+- [`revision1`](tests/revision1.rs): regression test for the rules shared with the one-round proof. Values agree at four pairs of rows. Bus names, weights and grouping of the lookups are not compared.

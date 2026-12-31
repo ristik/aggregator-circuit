@@ -17,7 +17,7 @@ use p3_symmetric::{PaddingFreeSponge, TruncatedPermutation};
 use p3_uni_stark::StarkConfig;
 use std::sync::OnceLock;
 
-type EF = QuinticTrinomialExtensionField<F>;
+pub(crate) type EF = QuinticTrinomialExtensionField<F>;
 type Perm = Poseidon2KoalaBear<16>;
 type Sponge = PaddingFreeSponge<Perm, 16, 8, 8>;
 type Compress = TruncatedPermutation<Perm, 2, 8, 16>;
@@ -149,6 +149,9 @@ pub fn prove(
 
 /// Check that at least one valid change, and nothing else, leads from `start`
 /// to `end`. The caller must know `start` to be genuine, see the README.
+///
+/// A panic becomes `Error::Internal` only if the final binary is built with
+/// `panic = "unwind"`. Aborts and exhausted memory are not caught.
 pub fn verify(bytes: &[u8], start: State, end: State) -> Result<(), Error> {
     std::panic::catch_unwind(|| {
         let public = crate::public_values(start, end)?;

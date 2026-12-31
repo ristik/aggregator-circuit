@@ -1,4 +1,7 @@
-//! Exhaustive listings of the control rules, taken from the symbolic constraints.
+//! Listings of selected control columns under the rules that read nothing else, taken
+//! from the symbolic constraints. History: all kinds and positions of a row. Hash:
+//! row types and block flags. Tree: tapes of up to nine rows. The listing itself
+//! supplies the adjacency of the operands and the stack lookup.
 use super::{symbolic::Window, *};
 use crate::hash_air::columns as hash;
 use Table::{Hash, History, Tree};

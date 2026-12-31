@@ -1,6 +1,10 @@
 //! Valid spans of every kind are proven and verified.
 use super::{shard::*, *};
-use crate::{Digest, Entry, Error, SHAPES, prove, verify, wire};
+use crate::proof::EF;
+use crate::{Digest, Entry, Error, SHAPES, prove, public_values, verify, wire};
+use p3_air::AirLayout;
+use p3_batch_stark::symbolic::get_log_num_quotient_chunks;
+use p3_lookup::LogUpGadget;
 use serde_json::Value;
 
 pub fn bytes(value: &Value) -> Vec<u8> {
@@ -51,15 +55,21 @@ fn vectors() -> Vec<Step> {
     })
 }
 
+/// Adjacent spans join by comparing public values, and the rest belongs to the whole span.
+fn joins(a: &[Step], b: &[Step]) {
+    let [left, right] = [a, b].map(|x| fill(&input(x)).public.remove(0));
+    assert_eq!(left[..11], right[..11]);
+    assert_eq!(left[43..], right[11..43]);
+    let whole = public_values(a[0].start, b[b.len() - 1].end).unwrap();
+    assert_eq!([&left[..43], &right[43..]].concat(), whole);
+}
+
 #[test]
 fn vectors_and_resumed_spans() {
     let steps = vectors();
     for cut in 1..steps.len() {
         let (a, b) = steps.split_at(cut);
-        let (left, right) = (fill(&input(a)), fill(&input(b)));
-        // Adjacent proofs join by comparing public values.
-        assert_eq!(left.public[0][..11], right.public[0][..11]);
-        assert_eq!(left.public[0][43..], right.public[0][11..43]);
+        joins(a, b);
         if [1, 7, 8, 18].contains(&cut) {
             proven(a);
             proven(b);
@@ -111,8 +121,50 @@ fn small_profiles() {
         }
     }
     let file: Value = serde_json::from_str(include_str!("../../testdata/regen13.json")).unwrap();
-    assert_eq!(load(&file).len(), 12);
-    proven(&load(&file));
+    let steps = load(&file);
+    assert_eq!(steps.len(), 12);
+    proven(&steps);
+}
+
+/// One shard of four with changes of very different sizes, resumed after the second.
+#[test]
+fn changes_of_different_sizes() {
+    let mut builder = Builder::new(shard(&[0x20]));
+    let steps: Vec<_> = (1..)
+        .zip([2, 250, 250, 1])
+        .map(|(round, n)| builder.grow(n, round, 1_755_000_000 + round))
+        .collect();
+    for cut in 1..steps.len() {
+        joins(&steps[..cut], &steps[cut..]);
+    }
+    proven(&steps[..2]);
+    proven(&steps[2..]);
+}
+
+/// The decoder's fixed sizes are those that Plonky3 derives from the tables.
+#[test]
+fn sizes_in_the_encoding() {
+    for shape in SHAPES {
+        let circuit = Circuit::cached(shape);
+        for (i, table) in circuit.airs.iter().enumerate() {
+            let lookups = &circuit.data.common.lookups[i];
+            let layout = AirLayout::from_air::<F>(table);
+            let gadget = LogUpGadget::new();
+            assert_eq!(
+                wire::widths(i),
+                (layout.main_width, (lookups.len() + 1) * wire::EXT)
+            );
+            let chunks = get_log_num_quotient_chunks::<F, EF, _, _>(
+                table,
+                layout,
+                1 << shape.0,
+                lookups,
+                0,
+                &gadget,
+            );
+            assert_eq!(1 << chunks, wire::QUOTIENT_CHUNKS);
+        }
+    }
 }
 
 #[test]

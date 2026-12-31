@@ -6,7 +6,7 @@ use p3_batch_stark::BatchProof;
 use p3_field::PrimeField32;
 use p3_fri::fold_schedule;
 
-const EXT: usize = 5;
+pub(crate) const EXT: usize = 5;
 const MAGIC: [u8; 5] = *b"SPAN\x01";
 /// Honest proofs stay below 1.3 MB.
 pub const MAX_PROOF_BYTES: usize = 2 << 20;
@@ -83,18 +83,24 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Main columns, and lookup columns in base field elements: one extension element
+/// for each packed fraction and one for the running sum.
+pub(crate) fn widths(table: usize) -> (usize, usize) {
+    match table {
+        0 => (columns::WIDTH, 10 * EXT),
+        1 => (tree_air::WIDTH, 12 * EXT),
+        _ => (hash_air::WIDTH, 2 * EXT),
+    }
+}
+
+pub(crate) const QUOTIENT_CHUNKS: usize = 2;
+
 fn scan(body: &[u8], shape: Shape) -> Result<(), Error> {
     let mut reader = Reader(body);
     let count = 2 + shape.1;
     let queries = QUERIES;
     let folds = fold_schedule(&[shape.0 + LOG_BLOWUP], LOG_BLOWUP + LOG_FINAL, LOG_ARITY);
     let mut depth = shape.0 + LOG_BLOWUP;
-    // Main columns, and lookup columns: one per packed fraction and the running sum.
-    let widths = |i| match i {
-        0 => (columns::WIDTH, 10 * EXT),
-        1 => (tree_air::WIDTH, 12 * EXT),
-        _ => (hash_air::WIDTH, 2 * EXT),
-    };
 
     // Main, permutation and quotient caps, followed by the absent hiding cap.
     reader.commitment()?;
@@ -110,8 +116,8 @@ fn scan(body: &[u8], shape: Shape) -> Result<(), Error> {
         reader.vector(main, EXT)?;
         reader.expect(0)?;
         reader.expect(0)?;
-        reader.expect(2)?;
-        for _ in 0..2 {
+        reader.expect(QUOTIENT_CHUNKS)?;
+        for _ in 0..QUOTIENT_CHUNKS {
             reader.vector(EXT, EXT)?;
         }
         reader.expect(0)?;
@@ -132,15 +138,20 @@ fn scan(body: &[u8], shape: Shape) -> Result<(), Error> {
     for batch in 0..3 {
         reader.expect(queries)?;
         for _ in 0..queries {
-            reader.expect(if batch == 1 { count * 2 } else { count })?;
+            reader.expect(if batch == 1 {
+                count * QUOTIENT_CHUNKS
+            } else {
+                count
+            })?;
             for i in 0..count {
                 let (main, perm) = widths(i);
                 match batch {
                     0 => reader.vector(main, 1)?,
                     2 => reader.vector(perm, 1)?,
                     _ => {
-                        reader.vector(EXT, 1)?;
-                        reader.vector(EXT, 1)?;
+                        for _ in 0..QUOTIENT_CHUNKS {
+                            reader.vector(EXT, 1)?;
+                        }
                     }
                 }
             }

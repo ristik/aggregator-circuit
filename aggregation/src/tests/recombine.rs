@@ -1,6 +1,7 @@
 //! Assemble wrong histories from the parts of valid ones: alternative changes of
 //! one shard, with altered fields and a witness that follows the alteration. The
-//! circuit must never accept what the checker refuses.
+//! circuit must never accept what the checker refuses. The rows and lookups are checked
+//! directly, without a proof.
 use super::{omit::Omit, shard::*, *};
 use crate::trace::list;
 use p3_field::PrimeCharacteristicRing;
