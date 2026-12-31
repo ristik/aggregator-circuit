@@ -129,10 +129,10 @@ dependencies = [
  "p3-dft",
  "p3-field",
  "p3-fri",
- "p3-keccak",
  "p3-lookup",
  "p3-matrix",
  "p3-merkle-tree",
+ "p3-sha256",
  "p3-symmetric",
  "p3-uni-stark",
  "rayon",
@@ -491,6 +491,17 @@ dependencies = [
  "p3-field",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "p3-sha256"
+version = "0.8.0"
+source = "git+https://github.com/Plonky3/Plonky3?rev=0d803737b681774186cd283b1fd2d8e493655c82#0d803737b681774186cd283b1fd2d8e493655c82"
+dependencies = [
+ "cpufeatures",
+ "p3-symmetric",
+ "p3-util",
+ "sha2",
 ]
 
 [[package]]
