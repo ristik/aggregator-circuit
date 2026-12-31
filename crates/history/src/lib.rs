@@ -58,6 +58,7 @@ pub struct Genesis {
 }
 
 impl Genesis {
+    /// The current history starts at round zero with an empty root.
     pub fn new(
         network: u16,
         partition: u32,
@@ -67,6 +68,9 @@ impl Genesis {
         time: u64,
         root: Digest,
     ) -> Result<Self, Error> {
+        if round != 0 {
+            return Err(Error::Round);
+        }
         if root != [0; 32] {
             return Err(Error::Root);
         }
@@ -218,13 +222,15 @@ pub enum Coverage {
     Changed,
     Empty,
     Pending,
+    /// The supplied paths do not establish coverage. They may be missing or
+    /// damaged. Obtain valid paths before treating this as evidence of a conflict.
     NotOnChain,
 }
 
 /// Authenticate the certificate and checkpoint separately. For a change,
 /// supply its own membership as `preceding`. For an empty round supply the
-/// adjacent changes, omitting the first at genesis and the second at the tip.
-/// A later round is pending until covered, even if its root equals the tip.
+/// adjacent changes, omitting the first at genesis. After checking the shard,
+/// every round beyond the tip is pending regardless of the root or supplied paths.
 pub fn check_certificate(
     state: &State,
     certificate: &Entry,
@@ -235,7 +241,7 @@ pub fn check_certificate(
     if certificate.shard != state.shard {
         return NotOnChain;
     }
-    if certificate.round > state.round && preceding.is_none() && next.is_none() {
+    if certificate.round > state.round {
         return Pending;
     }
     let valid = |entry: &Entry, path: &Path| {
@@ -264,12 +270,6 @@ pub fn check_certificate(
         None => return NotOnChain,
     };
     match next {
-        None if index == state.count
-            && certificate.round > state.round
-            && certificate.root == state.root =>
-        {
-            Pending
-        }
         Some((entry, path))
             if path.index == index && valid(entry, path) && entry.round > certificate.round =>
         {

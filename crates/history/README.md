@@ -38,7 +38,7 @@ All integers are unsigned big-endian. A shard ID is the certificate's MSB-first 
 - Entry, 113 bytes: shard, round (8), previous root, root, time (8).
 - Chain state, 129 bytes: shard, change count (8), last change round (8), last change time (8), root, cumulative leaves (8), list digest. `Genesis::start` derives the initial state with zero counters and the empty list digest.
 - Network state, 40 bytes: shard count (8), network digest.
-- Genesis digest: SHA-256 of `aggregator-history-v2` followed by a zero byte, network ID (2), partition ID (4), first trust-base hash, shard count (8), ordered initial shard IDs, initial round (8), initial time (8) and initial root. The current scheme uses a common empty root. `Genesis::new` requires the complete, ordered, prefix-free set.
+- Genesis digest: SHA-256 of `aggregator-history-v2` followed by a zero byte, network ID (2), partition ID (4), first trust-base hash, shard count (8), ordered initial shard IDs, initial round (8), initial time (8) and initial root. `Genesis::new` requires round zero, a common empty root and the complete, ordered, prefix-free set.
 
 In the following rules H is SHA-256 over concatenated fields. Each numeric tag is a single byte. The list stores `H(0, entry)` and joins equal-sized trees with `H(1, left, right)`. Its digest is `H(2, count, peaks)` with the count in eight bytes and peaks from left to right. Paths use a zero-based index, bottom-up siblings and the remaining peaks in order. The count determines all lengths and directions. The compact transition retains only peaks. The full list stores completed subtrees to supply paths.
 
@@ -50,8 +50,12 @@ The network tree commits to `H(3, chain state)` at each open prefix and `H(4, le
 
 Authenticate the certificate, trust base, configuration, token proof and key route separately. Pin the program identity, genesis digest and one verified checkpoint for the session. Compare the complete shard set with genesis. Verify extension from the saved endpoint before accepting a newer checkpoint. An older checkpoint can be valid but stale. Compare the certificate's input record, including the shard and all four entry fields, with the appropriate chain and its path to the network state. The seal's round and time are separate.
 
-`Changed` requires exact indexed membership. `Empty` requires the same root and a strictly earlier change, followed by the consecutive change at a strictly later round. Before the first change use the genesis root and index zero. A later round beyond the tip, including an idle shard with no changes, is `Pending` until covered. Inconsistent fields or paths produce `NotOnChain`. A repeated input record adds no entry, even under a newer seal.
+Check the shard first. Every certificate for that shard with an input-record round above the chain's last change round is `Pending`, regardless of its root or the paths supplied. For an idle shard this applies to every round above zero.
+
+`Changed` requires exact indexed membership. `Empty` requires the same root and a strictly earlier change, followed by the consecutive change at a strictly later round. Before the first change use the genesis root and index zero. A repeated input record adds no entry, even under a newer seal.
+
+`NotOnChain` means the supplied paths failed to establish coverage. A missing or damaged path gives the same result as a contradiction. Obtain valid paths before treating the result as evidence of a conflict.
 
 The checkpoint says nothing about certification, omitted certificates, the order between shards or whether their tips coexisted. It authenticates neither consensus time nor each user request. A mismatch alone establishes no validator misconduct.
 
-The library builds with `--no-default-features` using only `alloc`. Regenerate the independent list and network vectors with `python3 model/history.py`. The certificate vectors in `testdata/history-certificates.json` use the Go input record and certificate types. Run `cargo test --locked -p history` for the checker, negative cases and synthetic profiles.
+The library builds with `--no-default-features` using only `alloc`. Regenerate the independent list and network vectors with `python3 model/history.py`. The certificate vectors in `testdata/history-certificates.json` were generated with the Go input record and certificate types from bft-go-base `v1.1.1-0.20261109140746-dbf94198f25e` and `v1.2.0`. Both versions produced identical bytes. Run `cargo test --locked -p history` for the checker, negative cases and synthetic profiles.

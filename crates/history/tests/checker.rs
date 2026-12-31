@@ -163,6 +163,10 @@ fn certificate_intervals() {
     let proof = |i: usize| Some((&entries[i], &paths[i]));
     let change = entries[0];
     assert_eq!(
+        check_certificate(&state, &change, None, None),
+        Coverage::NotOnChain
+    );
+    assert_eq!(
         check_certificate(&state, &change, proof(0), None),
         Coverage::Changed
     );
@@ -268,13 +272,17 @@ fn genesis_binds_the_start_and_scheme() {
         assert!(Genesis::new(1, 2, [0; 32], &ids, 0, 0, [0; 32]).is_err());
     }
     assert!(Genesis::new(1, 2, [0; 32], &[a, b], 0, 0, [1; 32]).is_err());
-    let g = Genesis::new(1, 2, [0; 32], &[a, b], 9, 10, [0; 32]).unwrap();
+    assert!(matches!(
+        Genesis::new(1, 2, [0; 32], &[a, b], 9, 10, [0; 32]),
+        Err(Error::Round)
+    ));
+    let g = Genesis::new(1, 2, [0; 32], &[a, b], 0, 10, [0; 32]).unwrap();
     let state = g.start(a).unwrap();
-    assert_eq!((state.round, state.time), (9, 10));
+    assert_eq!((state.round, state.time), (0, 10));
     assert_eq!(g.start(single), Err(Error::Shard));
     assert_ne!(
         g.digest(),
-        Genesis::new(1, 2, [0; 32], &[a, b], 9, 11, [0; 32])
+        Genesis::new(1, 2, [0; 32], &[a, b], 0, 11, [0; 32])
             .unwrap()
             .digest()
     );
@@ -358,22 +366,42 @@ fn wrong_certificate_shard_is_refused() {
     let path = list.path(0).unwrap();
     let other = Entry {
         shard: Shard::from_bytes(&[0x40]).unwrap(),
+        round: entry.round + 1,
         ..entry
     };
     assert_eq!(
         check_certificate(&state, &other, Some((&entry, &path)), None),
         Coverage::NotOnChain
     );
-    let future = Entry {
-        round: entry.round + 1,
-        previous: entry.root,
-        root: [1; 32],
-        ..entry
+}
+
+#[test]
+fn newer_rounds_are_pending_regardless_of_paths() {
+    let v = vectors();
+    let rows = &v["entries"];
+    let tip = Entry::decode(&bytes(&rows[0]["entry"])).unwrap();
+    let state = State::decode(&bytes(&rows[0]["state"])).unwrap();
+    let change = Entry::decode(&bytes(&rows[1]["entry"])).unwrap();
+    let empty = Entry {
+        round: change.round + 1,
+        previous: change.root,
+        ..change
     };
-    assert_eq!(
-        check_certificate(&state, &future, None, None),
-        Coverage::Pending
-    );
+    assert_ne!(empty.root, state.root);
+    let mut list = Mmr::default();
+    list.append(&tip).unwrap();
+    let path = list.path(0).unwrap();
+    let tip_path = Some((&tip, &path));
+    for certificate in [change, empty] {
+        for preceding in [None, tip_path] {
+            for next in [None, tip_path] {
+                assert_eq!(
+                    check_certificate(&state, &certificate, preceding, next),
+                    Coverage::Pending
+                );
+            }
+        }
+    }
 }
 
 #[cfg(feature = "replay")]
