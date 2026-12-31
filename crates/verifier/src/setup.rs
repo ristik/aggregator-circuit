@@ -226,11 +226,15 @@ fn prefix(shape: Shape, airs: &[AirKind]) -> Result<Vec<u8>, Error> {
 impl Setup {
     /// Setup depends on the shape alone. There are 3 * 14 * 4 admitted shapes.
     pub fn cached(shape: Shape) -> Result<&'static Self, Error> {
-        static CACHE: [OnceLock<Result<Setup, Error>>; 168] = [const { OnceLock::new() }; 168];
-        CACHE[shape.cache_index()]
-            .get_or_init(|| Self::new(shape))
-            .as_ref()
-            .map_err(|&error| error)
+        static CACHE: [OnceLock<Setup>; 168] = [const { OnceLock::new() }; 168];
+        let slot = &CACHE[shape.cache_index()];
+        if let Some(setup) = slot.get() {
+            return Ok(setup);
+        }
+        // Only a successful build may populate the slot. Concurrent first
+        // callers can build independently, but all use the published setup.
+        let setup = Self::new(shape)?;
+        Ok(slot.get_or_init(|| setup))
     }
 
     pub fn new(shape: Shape) -> Result<Self, Error> {
