@@ -3,13 +3,16 @@
 #[path = "../../state.rs"]
 mod state;
 
+use sha2::{Digest, Sha256};
+use slop_algebra::PrimeField32;
 use sp1_core_executor::SyscallCode;
+use sp1_recursion_executor::RecursionPublicValues;
 use sp1_sdk::{
     SP1Proof,
     blocking::{ProverClient, prelude::*},
 };
 use state::{HEADER, STATE};
-use std::{env, fs, time::Instant};
+use std::{borrow::Borrow, env, fs, time::Instant};
 
 fn input(prev: &[u8; STATE], data: &[Vec<u8>], recursive: bool, split: bool) -> SP1Stdin {
     let mut stdin = SP1Stdin::new();
@@ -30,6 +33,28 @@ fn attach(
         unreachable!()
     };
     stdin.write_proof((**proof).clone(), vk.vk.clone());
+}
+
+// Execution checks each attached proof independently. Compare the actual
+// commitments with the guest's ordered requests before running the emulator.
+fn check_attachments(stdin: &SP1Stdin, vk: &sp1_sdk::SP1VerifyingKey, requests: &[[u8; STATE]]) {
+    assert_eq!(stdin.proofs.len(), requests.len());
+    let key = vk.hash_koalabear();
+    for (index, ((proof, attached_key), expected)) in stdin.proofs.iter().zip(requests).enumerate()
+    {
+        let values: &RecursionPublicValues<_> = proof.proof.public_values.as_slice().borrow();
+        assert_eq!(attached_key.hash_koalabear(), key, "attachment {index} key");
+        assert_eq!(values.sp1_vk_digest, key, "attachment {index} program");
+        let digest = values
+            .committed_value_digest
+            .iter()
+            .flatten()
+            .map(|x| x.as_canonical_u32());
+        assert!(
+            digest.eq(Sha256::digest(expected).into_iter().map(u32::from)),
+            "attachment {index} public values"
+        );
+    }
 }
 
 fn execute<P: Prover>(
@@ -63,7 +88,7 @@ fn execute<P: Prover>(
             .unwrap_or_default()
     };
     let cycles = |label: &str| report.cycle_tracker.get(label).copied().unwrap_or_default();
-    // Deferred checks are recorded separately from precompile rows.
+    // Count guest requests separately from precompile rows.
     let deferred = count("previous") + count("aggregate");
     assert_eq!(deferred, proofs as u64);
     assert_eq!(count("aggregate"), if split { rounds as u64 } else { 0 });
@@ -150,7 +175,9 @@ fn run<P: Prover>(client: P, elf: Elf, paths: &[String], mode: Mode, batch: usiz
             let rounds = &data[..=i];
             let split = mode == Mode::Split;
             let mut stdin = input(&prev, rounds, tip.is_some(), split);
+            let mut requests = Vec::new();
             if let Some(previous) = &tip {
+                requests.push(prev);
                 attach(&mut stdin, previous, vk);
             }
             if split {
@@ -159,17 +186,20 @@ fn run<P: Prover>(client: P, elf: Elf, paths: &[String], mode: Mode, batch: usiz
                 for shard in rounds {
                     let header = &shard[..HEADER];
                     let origin = state::initial(key, &header[8..41]);
+                    let isolated = state::single(key, header);
                     let aggregate = compressed(
                         &client,
                         &pk,
                         input(&origin, std::slice::from_ref(shard), false, false),
-                        &state::single(key, header),
+                        &isolated,
                         "aggregate",
                     );
                     attach(&mut stdin, &aggregate, vk);
+                    requests.push(isolated);
                 }
             }
             println!("raw_bytes={raw}");
+            check_attachments(&stdin, vk, &requests);
             match mode {
                 Mode::Execute | Mode::Prefixes => {
                     execute(&client, elf.clone(), stdin, &expected, rounds.len(), split)
@@ -191,11 +221,42 @@ fn run<P: Prover>(client: P, elf: Elf, paths: &[String], mode: Mode, batch: usiz
     }
 }
 
+fn direct(elf: Elf, paths: &[String]) {
+    let mut stdin = SP1Stdin::new();
+    stdin.write(&u32::try_from(paths.len()).unwrap());
+    let mut expected = Vec::new();
+    let mut bytes = 0;
+    for path in paths {
+        let input = fs::read(path).unwrap();
+        let (header, envelope) = input.split_at(77);
+        stdin.write_slice(header);
+        stdin.write_slice(envelope);
+        expected.extend_from_slice(header);
+        bytes += envelope.len();
+    }
+    let client = ProverClient::builder().light().build();
+    let start = Instant::now();
+    let (output, report) = client.execute(elf, stdin).run().unwrap();
+    let seconds = start.elapsed().as_secs_f64();
+    assert_eq!(report.exit_code, 0);
+    assert_eq!(output.as_slice(), expected);
+    println!(
+        "rounds={} envelope_bytes={bytes} instructions={} decode={} verify={} sha_compress={} sha_extend={} gas={:?} exec_s={seconds:.2}",
+        paths.len(),
+        report.total_instruction_count(),
+        report.cycle_tracker["decode"],
+        report.cycle_tracker["verify"],
+        report.syscall_counts[SyscallCode::SHA_COMPRESS],
+        report.syscall_counts[SyscallCode::SHA_EXTEND],
+        report.gas()
+    );
+}
+
 fn main() {
     let mut args = env::args().skip(1);
     let backend = args
         .next()
-        .expect("expected execute, prefixes, recurse or cuda");
+        .expect("expected direct, execute, prefixes, recurse or cuda");
     let elf = Elf::Dynamic(
         fs::read(args.next().expect("expected guest ELF"))
             .unwrap()
@@ -206,7 +267,10 @@ fn main() {
     let mut paths = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--batch" => batch = args.next().expect("expected batch size").parse().unwrap(),
+            "--batch" => {
+                assert_ne!(backend, "direct", "direct checks all rounds in one call");
+                batch = args.next().expect("expected batch size").parse().unwrap();
+            }
             "--split" => split = true,
             _ => paths.push(arg),
         }
@@ -222,6 +286,7 @@ fn main() {
     let mode = if split { Mode::Split } else { Mode::Recurse };
     let builder = ProverClient::builder();
     match backend.as_str() {
+        "direct" => direct(elf, &paths),
         "execute" => run(builder.light().build(), elf, &paths, Mode::Execute, batch),
         "prefixes" => run(
             builder.cpu().build(),
@@ -235,6 +300,6 @@ fn main() {
         "cuda" => run(builder.cuda().build(), elf, &paths, mode, batch),
         #[cfg(not(feature = "cuda"))]
         "cuda" => panic!("build with --features cuda on a supported GPU host"),
-        _ => panic!("expected execute, prefixes, recurse or cuda"),
+        _ => panic!("expected direct, execute, prefixes, recurse or cuda"),
     }
 }

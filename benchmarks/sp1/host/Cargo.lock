@@ -3039,7 +3039,9 @@ version = "0.1.0"
 dependencies = [
  "bincode",
  "sha2",
+ "slop-algebra",
  "sp1-core-executor",
+ "sp1-recursion-executor",
  "sp1-sdk",
 ]
 

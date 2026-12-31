@@ -40,6 +40,8 @@ benchmarks/sp1/host/target/release/rsmt-sp1-bench cuda target/study/rsmt.elf \
 
 Compare steady-state `prove_s` and `verify_s` for several consecutive steps on the target hardware. Record GPU model, device count, peak memory and software versions. The harness does one diagnostic execution before each history or combined step. Exclude that diagnostic pass when assessing a deployment that would omit it.
 
+SP1 6.10.0 checks attached proofs individually during `execute`. The `deferred` counter counts guest requests. Before execution the host checks the number, order, program keys and SHA-256 public-value digests of the attachments against the expected predecessor and any one-round aggregates. Only a completed compressed proof enforces the match between the guest's requests and the attached proofs.
+
 ## Batching and separate aggregation
 
 The following commands use the same four linked files. `prefixes` proves and verifies a starting checkpoint on the CPU, then reuses that proof for four diagnostic executions over prefixes of length 1–4. This isolates growth of guest work and input bytes without generating successor proofs. For complete compressed proofs, use the CUDA commands on the GPU machine or replace `cuda` with `recurse` on a CPU machine.
@@ -64,6 +66,24 @@ target/release/examples/study 250 1 1/2 1 --endpoints 4 target/study/joint.bin
 "$bench" execute target/study/rsmt.elf --batch 4 "$@" target/study/joint.bin
 ```
 
+## Checking the plain transcript in the guest
+
+The [direct guest](direct/src/main.rs) reads the plain envelope and a 77-byte statement for each round. The statement contains the old-root absence flag, both roots, the big-endian time and leaf count. The guest checks each envelope with the native verifier, checks continuity and commits the ordered statements. The host compares these bytes against the inputs. The [generator](../../crates/prover/examples/plain.rs) uses the same synthetic workloads as `study` and checks each encoded envelope before writing it.
+
+```sh
+cargo build --locked --release -p prover --example plain
+target/release/examples/plain 250 1 target/study/plain.bin
+target/release/examples/plain 250 1 target/study/c1.bin target/study/c2.bin target/study/c3.bin target/study/c4.bin
+(
+  cd benchmarks/sp1/direct
+  cargo prove build --locked --output-directory "$root/target/study" --elf-name direct.elf
+)
+"$bench" direct target/study/direct.elf target/study/plain.bin
+"$bench" direct target/study/direct.elf target/study/c1.bin target/study/c2.bin target/study/c3.bin target/study/c4.bin
+```
+
+The `direct` command runs all supplied rounds in one execution. It reports the envelope bytes, instruction counts, SHA calls, gas and elapsed time. See the [plain transcript measurements](../../docs/measurements.md#checking-the-plain-transcript-in-the-guest).
+
 ## CPU memory settings
 
 The [local CPU trial](../../docs/measurements.md#recursive-cpu-trial) set the following environment before `recurse` to limit parallel work. The memory guard ran outside the harness. Even these settings can use over 12 GB.
@@ -84,7 +104,7 @@ export SP1_WORKER_PREPARE_REDUCE_BUFFER_SIZE=1
 
 The 138 public bytes bind the program key, the initial and current root, the number of verified transitions, and the complete ordered sequence of statement headers. The first 32 bytes are eight little-endian verification-key words. Each root occupies one absence flag and 32 bytes. The counter is big-endian u64. The final 32 bytes hold a domain-separated initial SHA-256 digest or SHA-256 of the previous digest followed by the new 85-byte wire header. The previous proof must match its public-value digest and key. Each accepted header binds the shape, rate, both roots, time and leaf count.
 
-An empty input is permitted only to create a zero-transition checkpoint. A consumer must independently pin the expected program key, starting root, count, final root and history digest derived from authenticated headers. The benchmark host derives expectations from local files for timing. The guest accepts the three existing rates and checks their identity in the header. An integration must enforce the permitted rate and signed round data.
+An empty input is permitted only to create a zero-transition checkpoint. A consumer must verify the SP1 proof under the pinned program key and compare the first 32 public bytes with the same key encoded as eight little-endian `hash_u32()` words. The prover supplies the initial state's key, which determines the key used for recursive checks. The consumer must also check the expected starting root, count, final root and history digest derived from authenticated headers. The benchmark host derives expectations from local files for timing. The guest accepts the three existing rates and checks their identity in the header. An integration must enforce the permitted rate and signed round data.
 
 The guest build checks all 168 admitted equal-height shapes using `Setup::new`. It compares transcript prefixes and serialized lookup expressions to a pair of Tree and Hash templates. The program embeds those templates. Never supply them through guest input. Runtime verification still checks the shape, multiplicity bound, canonical encoding, public values and full Plonky3 batch proof. The embedded setup has a separate lifetime and cannot replace entries in the native cache.
 
