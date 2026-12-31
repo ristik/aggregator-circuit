@@ -89,7 +89,24 @@ def main():
         blocks.append(dict(position=len(blocks), index=round_number+1, previous=root.hex(),
                            root=root.hex(), time=time, certificate=certificate(round_number+1,root,root,time),
                            leaves=[]))
-    out = dict(genesis=genesis.hex(), empty=history([])[0].hex(), entries=entries, blocks=blocks)
+    empty = history([])[0]
+    key = bytes.fromhex(blocks[0]["leaves"][0][0])
+    states = []
+    for i in range(4):
+        prefix = bytes([i * 64 + 32]) + bytes(32)
+        if i == key[0] >> 6:
+            data = prefix + bytes.fromhex(entries[0]["entry"])[33:]
+            digest = history([hash_bytes(b"\0", data)])[0]
+            state = prefix + bytes.fromhex(entries[0]["state"])[33:-32] + digest
+        else:
+            state = prefix + bytes(56) + empty
+        states.append(state)
+    leaves = [hash_bytes(b"\3", state) for state in states]
+    left = hash_bytes(b"\4", *leaves[:2])
+    right = hash_bytes(b"\4", *leaves[2:])
+    network = u64(4) + hash_bytes(b"\5", u64(4), hash_bytes(b"\4", left, right))
+    out = dict(genesis=genesis.hex(), empty=empty.hex(), entries=entries, blocks=blocks,
+               network=network.hex(), states=[s.hex() for s in states])
     path = Path(__file__).resolve().parents[1] / "testdata/history.json"
     path.write_text(json.dumps(out, separators=(",", ":")) + "\n")
 

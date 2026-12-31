@@ -5,10 +5,12 @@ extern crate alloc;
 
 mod encoding;
 mod mmr;
-pub use encoding::{ENTRY_BYTES, STATE_BYTES, Shard, genesis};
+mod network;
+pub use encoding::{ENTRY_BYTES, NETWORK_BYTES, STATE_BYTES, Shard, genesis};
 pub use mmr::{Mmr, Path};
 pub use native::Digest;
 use native::{Envelope, Statement};
+pub use network::{Network, NetworkPath, NetworkState};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Entry {
@@ -80,6 +82,9 @@ pub fn advance(chain: &mut Chain, entry: &Entry, proof: &[u8]) -> Result<State, 
         return Err(Error::Root);
     }
     let env = Envelope::decode(proof).map_err(|_| Error::Proof)?;
+    if env.batch.iter().any(|(key, _)| !entry.shard.contains(key)) {
+        return Err(Error::Shard);
+    }
     let n = env.batch.len() as u32;
     if n == 0
         || !env.verify(Statement {

@@ -219,3 +219,70 @@ fn canonical_shard_encoding() {
     assert!(Shard::from_bytes(&longest).is_ok());
     assert_ne!(Shard::from_bytes(&[0x80]), Shard::from_bytes(&[0, 0x80]));
 }
+
+#[test]
+fn network_membership_binds_the_shard_and_chain() {
+    use history::{Network, NetworkState};
+    let v = vectors();
+    let mut states: Vec<_> = v["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| State::decode(&bytes(s)).unwrap())
+        .collect();
+    states.reverse();
+    let network = Network::new(&states).unwrap();
+    let checkpoint = network.state();
+    assert_eq!(
+        checkpoint,
+        NetworkState::decode(&bytes(&v["network"])).unwrap()
+    );
+    assert_eq!(checkpoint.encode().as_slice(), bytes(&v["network"]));
+    for state in &states {
+        let path = network.path(state.shard).unwrap();
+        assert!(path.check(state, &checkpoint));
+        assert!(!path.check(
+            &State {
+                leaves: state.leaves + 1,
+                ..*state
+            },
+            &checkpoint
+        ));
+        let mut bad = path.clone();
+        bad.siblings.reverse();
+        assert!(!bad.check(state, &checkpoint));
+    }
+    let state = states.iter().find(|s| s.count == 1).unwrap();
+    let mut entry = Entry::decode(&bytes(&v["entries"][0]["entry"])).unwrap();
+    entry.shard = state.shard;
+    let mut list = Mmr::default();
+    list.append(&entry).unwrap();
+    let path = list.path(0).unwrap();
+    let network_path = network.path(state.shard).unwrap();
+    assert!(network_path.check_certificate(
+        &checkpoint,
+        state,
+        &entry,
+        Some((&entry, &path)),
+        None
+    ));
+    assert!(!network_path.check_certificate(
+        &checkpoint,
+        state,
+        &Entry { time: 0, ..entry },
+        Some((&entry, &path)),
+        None
+    ));
+    assert!(!network_path.check(
+        state,
+        &NetworkState {
+            shards: 3,
+            ..checkpoint
+        }
+    ));
+    assert!(Network::new(&states[..3]).is_err());
+    states[0] = states[1];
+    assert!(Network::new(&states).is_err());
+    states[0] = Chain::new(Shard::from_bytes(&[0x80]).unwrap()).state();
+    assert!(Network::new(&states).is_err());
+}

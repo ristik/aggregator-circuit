@@ -25,3 +25,8 @@ serde_json.workspace = true
 name = "history"
 path = "src/main.rs"
 required-features = ["replay"]
+
+[[bin]]
+name = "generate"
+path = "src/generate.rs"
+required-features = ["replay"]
