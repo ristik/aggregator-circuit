@@ -294,11 +294,33 @@ fn changed_cells() {
     }
     for (eq, label) in [(0, "H4.ve"), (2, "H4.vw")] {
         let mut changed = trace.clone();
-        let offset = 8 * WIDTH + cc(0, eq, 0, 0);
+        let offset = (5..=16)
+            .flat_map(|row| (0..4).map(move |k| row * WIDTH + cc(k, eq, 0, 0)))
+            .find(|&i| changed.values[i] != F::ZERO)
+            .unwrap();
         changed.values[offset] -= F::ONE;
         changed.values[offset + 1] += F::TWO;
         check(&changed, label);
     }
     let truncated = RowMajorMatrix::new(trace.values[..16 * WIDTH].to_vec(), WIDTH);
     check(&truncated, "H9");
+}
+
+#[test]
+#[ignore = "release-mode trace timing"]
+fn fill_2_18() {
+    let block = padded(&[7; 40], Packing::Shifted)[0];
+    let node = padded(&[8; 98], Packing::Aligned);
+    let mut families = vec![Family::One(block); 250];
+    families.extend([Family::Two(node[0], node[1]); 3850]);
+    families.extend([Family::Shared(node[0], node[1], node[1]); 1300]);
+    let plan = pack(&families, &[1 << 18]).unwrap();
+    let start = std::time::Instant::now();
+    let trace = fill(&plan.instances[0], &families);
+    let elapsed = start.elapsed();
+    assert_eq!(trace.values.len(), WIDTH * (1 << 18));
+    eprintln!(
+        "fill 2^18 rows, {} threads, {elapsed:?}",
+        rayon::current_num_threads()
+    );
 }
