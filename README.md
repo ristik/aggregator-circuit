@@ -17,3 +17,5 @@ For [local unequal-height benchmarks](docs/measurements.md#unequal-height-benchm
 The [history checker](crates/history/README.md) replays shard histories, checks plain consistency proofs and builds a compact network checkpoint for audits. It includes a synthetic workload generator and a read-only MongoDB exporter.
 
 The [SP1 history program](sp1/history/README.md) proves one network checkpoint across the complete initial shard scheme. A later checkpoint can resume from the saved shard states and peaks.
+
+The [span circuit](aggregation/README.md) proves a run of consecutive changes of one shard against the history state. It has its own workspace and leaves the one-round proof unchanged.
