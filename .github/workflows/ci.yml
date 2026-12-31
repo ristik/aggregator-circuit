@@ -78,6 +78,26 @@ jobs:
       - run: go vet -mod=readonly ./...
       - run: go test -mod=readonly ./...
       - run: go build -mod=readonly ./...
+  aggregation:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tests:
+          - "tests::spans:: tests::refusals::"
+          - "--skip tests::spans:: --skip tests::refusals::"
+    defaults:
+      run:
+        working-directory: aggregation
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install
+      - run: cargo fmt --check
+      - run: |
+          python3 model/spans.py
+          git diff --exit-code -- testdata/spans.json
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked -- ${{ matrix.tests }}
   c-interface:
     strategy:
       matrix:
