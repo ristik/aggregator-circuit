@@ -1,7 +1,6 @@
 use native::{Digest, Envelope, Op, Statement};
 use sha2::{Digest as _, Sha256};
 use std::process::Command;
-use std::time::Instant;
 use verifier::Rate;
 
 const TAU: u64 = 1_800_000_000;
@@ -104,7 +103,7 @@ impl Builder {
     }
 }
 
-fn run(leaves: usize, old_millions: usize) -> Result<(), String> {
+fn run(leaves: usize, old_millions: usize, rate: Rate) -> Result<(), String> {
     let (siblings, opened) = match (leaves, old_millions) {
         (250, 1) => (2600, 70),
         (250, 100) => (4260, 70),
@@ -128,76 +127,145 @@ fn run(leaves: usize, old_millions: usize) -> Result<(), String> {
         tau: TAU,
         n: leaves as u32,
     };
-    let output = prover::prove(&builder.envelope, statement, Rate::Quarter, None)
-        .map_err(|e| format!("{e:?}"))?;
+    let output =
+        prover::prove(&builder.envelope, statement, rate, None).map_err(|e| format!("{e:?}"))?;
     let shape = output.shape.ok_or("empty proof")?;
-    let start = Instant::now();
-    verifier::verify(&output.bytes, statement, Rate::Quarter).map_err(|e| format!("{e:?}"))?;
-    let verify = start.elapsed();
     println!(
-        "leaves={leaves} old_millions={old_millions} height={} hashes={} cells={} check_rows_ms={:.3} fill_ms={:.3} prove_ms={:.3} verify_ms={:.3} bytes={}",
+        "rate=1/{} leaves={leaves} old_millions={old_millions} height={} hashes={} cells={} check_rows_ms={:.3} fill_ms={:.3} prove_ms={:.3} self_verify_ms={:.3} bytes={}",
+        1 << (rate as u8),
         shape.height(),
         shape.hashes(),
         shape.cells(),
         output.check_rows.as_secs_f64() * 1000.,
         output.filling.as_secs_f64() * 1000.,
         output.proving.as_secs_f64() * 1000.,
-        verify.as_secs_f64() * 1000.,
+        output.verifying.as_secs_f64() * 1000.,
         output.bytes.len()
     );
     Ok(())
 }
 
+fn parse_rate(value: &str) -> Result<Rate, String> {
+    match value {
+        "1/2" => Ok(Rate::Half),
+        "1/4" => Ok(Rate::Quarter),
+        "1/8" => Ok(Rate::Eighth),
+        _ => Err("expected rate 1/2, 1/4 or 1/8".into()),
+    }
+}
+
+fn proc_peak() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with("VmHWM:"))?;
+    line.split_whitespace()
+        .nth(1)?
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(1024)
+}
+
+fn measure(leaves: usize, old: usize, rate: Rate) -> Result<(), String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let args = [
+        "--worker".to_owned(),
+        leaves.to_string(),
+        old.to_string(),
+        format!("1/{}", 1 << (rate as u8)),
+    ];
+    let mut time = Command::new("/usr/bin/time");
+    if cfg!(target_os = "macos") {
+        time.arg("-l");
+    } else {
+        time.args(["-f", "%M"]);
+    }
+    let output = match time.arg(&executable).args(&args).output() {
+        Ok(output) => output,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && cfg!(target_os = "macos") => {
+            // Darwin reports ru_maxrss in bytes. Use the same child resource
+            // counter through Python when the system time utility is absent.
+            let status = Command::new("python3")
+                .args(["-c", "import resource, subprocess, sys\nsubprocess.run(sys.argv[1:], check=True)\nprint('peak_bytes=' + str(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss))"])
+                .arg(&executable)
+                .args(&args)
+                .status()
+                .map_err(|e| e.to_string())?;
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(format!("worker failed: {status}"))
+            };
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Minimal Linux installations expose the worker's peak through procfs.
+            let status = Command::new(&executable)
+                .args(&args)
+                .arg("--proc-peak")
+                .status()
+                .map_err(|e| e.to_string())?;
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(format!("worker failed: {status}"))
+            };
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(stderr.into_owned());
+    }
+    let rss = if cfg!(target_os = "macos") {
+        stderr
+            .lines()
+            .find(|line| line.contains("maximum resident set size"))
+            .and_then(|line| line.split_whitespace().next())
+            .and_then(|n| n.parse::<u64>().ok())
+    } else {
+        stderr.trim().parse::<u64>().ok().map(|n| n * 1024)
+    };
+    println!(
+        "{} peak_bytes={}",
+        String::from_utf8_lossy(&output.stdout).trim(),
+        rss.ok_or("peak RSS unavailable")?
+    );
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
-    if let [worker, leaves, old] = args.as_slice()
+    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    if let [worker, leaves, old, rate, rest @ ..] = args.as_slice()
         && worker == "--worker"
+        && (rest.is_empty() || rest == ["--proc-peak"])
     {
-        return run(
+        run(
             leaves.parse().map_err(|_| "leaves")?,
             old.parse().map_err(|_| "old millions")?,
-        );
+            parse_rate(rate)?,
+        )?;
+        if rest == ["--proc-peak"] {
+            println!("peak_bytes={}", proc_peak().ok_or("peak RSS unavailable")?);
+        }
+        return Ok(());
     }
+    let rate = if let Some(i) = args.iter().position(|arg| arg == "--rate") {
+        let rate = parse_rate(args.get(i + 1).ok_or("missing rate")?)?;
+        args.drain(i..=i + 1);
+        rate
+    } else {
+        Rate::default()
+    };
     let cases = match args.as_slice() {
         [] => vec![(250, 1), (250, 100), (1000, 1), (1000, 100)],
         [leaves, old] => vec![(
             leaves.parse().map_err(|_| "leaves")?,
             old.parse().map_err(|_| "old millions")?,
         )],
-        _ => return Err("usage: bench [leaves old_millions]".into()),
+        _ => return Err("usage: bench [--rate 1/2|1/4|1/8] [leaves old_millions]".into()),
     };
     // A separate process per measurement gives an independent peak RSS.
     for (leaves, old) in cases {
         for _ in 0..2 {
-            let mut command = Command::new("/usr/bin/time");
-            if cfg!(target_os = "macos") {
-                command.arg("-l");
-            } else {
-                command.args(["-f", "%M"]);
-            }
-            let output = command
-                .arg(std::env::current_exe().map_err(|e| e.to_string())?)
-                .args(["--worker", &leaves.to_string(), &old.to_string()])
-                .output()
-                .map_err(|e| e.to_string())?;
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if !output.status.success() {
-                return Err(stderr.into_owned());
-            }
-            let rss = if cfg!(target_os = "macos") {
-                stderr
-                    .lines()
-                    .find(|line| line.contains("maximum resident set size"))
-                    .and_then(|line| line.split_whitespace().next())
-                    .and_then(|n| n.parse::<u64>().ok())
-            } else {
-                stderr.trim().parse::<u64>().ok().map(|n| n * 1024)
-            };
-            println!(
-                "{} peak_bytes={}",
-                String::from_utf8_lossy(&output.stdout).trim(),
-                rss.ok_or("peak RSS unavailable")?
-            );
+            measure(leaves, old, rate)?;
         }
     }
     Ok(())
