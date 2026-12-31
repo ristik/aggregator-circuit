@@ -82,6 +82,9 @@ fn rejects_wrong_path_and_changed_certificate() {
     let cert = serde_json::to_vec(&records[1]).unwrap();
     let verify = |p: &Proof, c: &[u8]| check(p, c, g.digest(), network, true);
     assert_eq!(verify(&proof, &cert), Ok(Coverage::Changed));
+    proof.version = 2;
+    assert!(verify(&proof, &cert).is_err());
+    proof.version = 1;
     for field in ["root", "index", "time"] {
         let mut changed: serde_json::Value = serde_json::from_slice(&cert).unwrap();
         changed[field] = match field {
@@ -141,6 +144,13 @@ fn checks_certificate_network_and_partition() {
     let proof = build(&report, g.shards()[0], block["index"].as_u64().unwrap()).unwrap();
     let verify = |cert: &[u8]| check(&proof, cert, g.digest(), report.network.unwrap(), false);
     assert_eq!(verify(&bytes), Ok(Coverage::Changed));
+    let mut newer = bytes.clone();
+    let record = newer
+        .windows(3)
+        .position(|w| w == [0xd9, 0x98, 0x5a])
+        .unwrap();
+    newer[record + 5] += 1;
+    assert_eq!(verify(&newer), Ok(Coverage::Pending));
     for tag in [0x5c, 0x5d] {
         let mut wrong = bytes.clone();
         let i = wrong

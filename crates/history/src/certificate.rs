@@ -123,6 +123,8 @@ fn check(
             serde_json::from_slice(certificate).map_err(|e| e.to_string())?;
         block.entry(Mode::Synthetic, false, None)?.0
     } else {
+        // The list proves the first change, not which empty records preceded it.
+        // The wallet authenticates the certificate and its original encoding.
         let initial = preceding.as_ref().is_none_or(|(_, path)| path.index == 0);
         replay::certificate(
             certificate,

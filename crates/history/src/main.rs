@@ -7,12 +7,13 @@ use replay::{Mode, files, genesis_for, read_start, scheme};
 use std::env;
 
 fn main() -> Result<(), String> {
-    let mut args = env::args().skip(1);
-    if let Some(command) = args.next() {
-        if matches!(command.as_str(), "path" | "certificate") {
-            return certificate::run(&command, args.collect()).map_err(|e| format!("refused: {e}"));
-        }
-        args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
+    if args
+        .peek()
+        .is_some_and(|arg| matches!(arg.as_str(), "path" | "certificate"))
+    {
+        let command = args.next().ok_or("missing command")?;
+        return certificate::run(&command, args.collect()).map_err(|e| format!("refused: {e}"));
     }
     let mut mode = Mode::Certificates;
     let mut start = None;
