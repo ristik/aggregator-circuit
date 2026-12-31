@@ -8,7 +8,7 @@ jobs:
         features: ["", "--all-features"]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install
       - run: cargo fmt --all --check
         if: matrix.features == ''
@@ -28,14 +28,18 @@ jobs:
   sp1-history:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install
       - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
-      - name: Install SP1 6.10.0
+      - name: Install cargo-prove 6.10.0
         run: |
-          curl -fsSL https://sp1up.succinct.xyz | bash
-          ~/.sp1/bin/sp1up --version 6.10.0
-          echo "$HOME/.sp1/bin" >> "$GITHUB_PATH"
+          # The pinned Docker image provides the guest toolchain.
+          mkdir -p "$RUNNER_TEMP/sp1"
+          cd "$RUNNER_TEMP/sp1"
+          curl -fsSL --retry 3 -o cargo-prove.tar.gz https://github.com/succinctlabs/sp1/releases/download/v6.10.0/cargo_prove_v6.10.0_linux_amd64.tar.gz
+          echo '10394a834a0ab325b3736a74d0b7087274f2c6a66e2b38f96ecf3e9ecdf9e7b5  cargo-prove.tar.gz' | sha256sum --check
+          tar -xzf cargo-prove.tar.gz cargo-prove
+          echo "$PWD" >> "$GITHUB_PATH"
       - run: sh sp1/history/build.sh
       - id: host
         run: cargo build --locked --release --manifest-path sp1/history/host/Cargo.toml
@@ -65,8 +69,8 @@ jobs:
       run:
         working-directory: tools/export
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.25.7'
           cache-dependency-path: tools/export/go.sum
@@ -80,8 +84,8 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.27.4'
           cache: false
