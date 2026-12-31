@@ -2,7 +2,7 @@ package main
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../include
-#cgo LDFLAGS: -L${SRCDIR}/../../../../target/release -lverifier_c -lm -lpthread
+#cgo LDFLAGS: -L${SRCDIR}/../../../../target/c-api -lverifier_c -lm -lpthread
 #cgo linux LDFLAGS: -ldl
 #cgo darwin LDFLAGS: -liconv
 #include "rsmt.h"

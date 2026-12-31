@@ -2,6 +2,8 @@
 
 Build the static archive from the workspace root with `cargo build --locked --release -p verifier-c`. Link `target/release/libverifier_c.a` and include [rsmt.h](include/rsmt.h). The release profile uses unwinding and the target's default CPU baseline. The [C and cgo checks](tests/run.sh) show the platform link flags.
 
+On Linux, the test script uses `objcopy` to remove the LLVM bitcode and command sections from a separate link copy for cgo. The C program links the original archive.
+
 Check `rsmt_abi_version()` against `RSMT_ABI_V1` and call `rsmt_warm_v1()` at startup. Warm-up prepares 56 quarter-rate setups and checks a stored valid proof and a changed commitment. Call `rsmt_verify_v1` with the authenticated roots, time and signed count. Validate the signed count before converting it to an unsigned integer. Revision 1 accepts at most 2 MiB. Both root pointers must address 32 readable bytes. Use an all-zero old root and absence flag 1 for an absent root. A present all-zero digest uses flag 0.
 
 The caller owns the buffers and keeps them alive through the synchronous call. The adapter retains no caller pointers. Concurrent callers share the immutable setups. A successful answer is status 0. Statuses 1 through 4 distinguish statement, profile, encoding and proof errors. Status 5 indicates an internal failure. Unwinding is caught, and a later call may retry. A process abort cannot return a status.
