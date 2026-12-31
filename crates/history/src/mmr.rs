@@ -11,6 +11,23 @@ pub(crate) struct Frontier {
 }
 
 impl Frontier {
+    pub fn resume(count: u64, digest: Digest, peaks: &[Digest]) -> Result<Self, Error> {
+        if peaks.len() != count.count_ones() as usize || commitment(count, peaks) != digest {
+            return Err(Error::Path);
+        }
+        Ok(Self {
+            count,
+            peaks: peaks.to_vec(),
+        })
+    }
+
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+    pub fn peaks(&self) -> &[Digest] {
+        &self.peaks
+    }
+
     pub fn digest(&self) -> Digest {
         commitment(self.count, &self.peaks)
     }

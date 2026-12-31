@@ -96,11 +96,7 @@ fn generate(cfg: &Config, mut out: impl Write) -> Result<(), String> {
     let bits = cfg.shards.ilog2();
     for shard in 0..cfg.shards {
         let prefix = (shard << (8 - bits)) as u8;
-        let id = if bits == 8 {
-            vec![prefix, 128]
-        } else {
-            vec![prefix | (128 >> bits)]
-        };
+        let id = export::uniform_id(shard, bits);
         let mut tree = SparseMerkleTree::new();
         let mut index = 0u64;
         let mut count = 0u64;
