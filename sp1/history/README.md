@@ -4,7 +4,15 @@ The guest processes a span of plain consistency envelopes for the complete initi
 
 ## Build and run
 
-Use SP1 6.10.0, the workspace Rust toolchain, and `protoc`. Run from the repository root. The [build script](build.sh) remaps checkout and Cargo paths and strips symbols. The host derives the key from the ELF and compares it with [the pinned key](program.hex). CI repeats the build and comparison on Linux.
+Use SP1 6.10.0, the workspace Rust toolchain, `protoc` and Docker. Run from the repository root.
+
+### Program key
+
+The key in [program.hex](program.hex) belongs to the guest built by the [build script](build.sh) in SP1's `linux/amd64` container image, pinned by digest, with fixed source paths and stripped symbols. CI repeats this build and compares the key. The host reads `target/study/history.elf` and refuses any other key.
+
+A native `cargo prove build` is for development only. It gives a different key on macOS and on Linux: the SP1 toolchain ships a standard library built separately for each host, and crates with build scripts also get host-dependent identifiers, which changes the order of functions and constants in the program.
+
+The build needs a Docker host that can run `linux/amd64` images. On an x86-64 Linux machine nothing else is needed. On Apple silicon it needs amd64 emulation, which we have not tried: the program used for the measurements below was built on an x86-64 Linux server and copied to the Mac.
 
 ```sh
 sh sp1/history/build.sh
@@ -40,12 +48,12 @@ The following individual runs used an M5 Pro, eight Rayon threads and the [memor
 
 | Input | Changes | Instructions | SP1 gas | Prove s | Verify s | Peak MiB | Wall s |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Standalone from genesis | 12 | 552,033 | 606,419 | 40.535 | 0.025 | 7,128 | 51.88 |
-| First six | 6 | 249,541 | 276,103 | 38.560 | 0.026 | 10,496 | 49.45 |
-| Next six with predecessor | 6 | 1,593,169 | 1,490,943 | 50.679 | 0.027 | 9,746 | 63.19 |
-| Synthetic idle, four shards | 16 | 618,997 | 677,398 | 40.429 | 0.026 | 10,063 | 50.98 |
+| Standalone from genesis | 12 | 552,033 | 606,419 | 41.937 | 0.027 | 7,882 | 53.14 |
+| First six | 6 | 249,541 | 276,103 | 38.155 | 0.025 | 9,930 | 49.16 |
+| Next six with predecessor | 6 | 1,593,169 | 1,490,943 | 60.176 | 0.025 | 7,511 | 71.69 |
+| Synthetic idle, four shards | 16 | 618,997 | 677,398 | 55.699 | 0.029 | 7,163 | 68.00 |
 
-Each compressed proof body occupied 1,272,542 bytes. The predecessor call used 1,242,920 guest instructions. Checking the saved proof on the host took another 0.025 s. The wall time includes replay, setup, execution, proving, verification and writing. The two compressed steps took 89.239 s in total. The spans and background load differed, so the difference in wall times does not isolate the cost of recursion.
+Each compressed proof body occupied 1,272,542 bytes. The predecessor call used 1,242,920 guest instructions. Checking the saved proof on the host took another 0.026 s. The wall time includes replay, setup, execution, proving, verification and writing. The two compressed steps took 98.331 s in total. Other work kept the load average between about 6 and 19 during these runs. The spans and background load differed, so the difference in wall times does not isolate the cost of recursion.
 
 ## Refusals
 
@@ -55,12 +63,7 @@ The host tests exercise the guest directly with invalid inputs. The separate CPU
 test_bin=$(cargo test --locked --release --manifest-path sp1/history/host/Cargo.toml --no-run --message-format=json | jq -r 'select(.profile.test and .executable != null) | .executable')
 "$test_bin" --ignored --exact tests::guest_refusals
 # Use target/study/cut.bin and target/study/full.jsonl from the six-change cut.
-root=$PWD
-(
-  cd sp1/history/guest
-  cargo prove build --locked --output-directory "$root/target/study" --elf-name other.elf \
-    --rustflags="--remap-path-prefix=$root=workspace,--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo,-Cstrip=symbols,-Copt-level=2"
-)
+sh sp1/history/build.sh other.elf -Copt-level=2
 for case in missing genesis key; do
   HISTORY_CASE="$case" "$test_bin" --ignored --exact tests::deferred_refusal --nocapture
 done

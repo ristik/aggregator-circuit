@@ -37,11 +37,6 @@ jobs:
           ~/.sp1/bin/sp1up --version 6.10.0
           echo "$HOME/.sp1/bin" >> "$GITHUB_PATH"
       - run: sh sp1/history/build.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: history-guest
-          path: target/study/history.elf
-          retention-days: 1
       - run: cargo build --locked --release --manifest-path sp1/history/host/Cargo.toml
       - name: Compare the program key
         run: |
