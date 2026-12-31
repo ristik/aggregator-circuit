@@ -137,8 +137,6 @@ fn write_rows(rows: &[RowD], v: &mut [F], previous: &[RowD]) {
             -F::from_u64((-x) as u64)
         }
     };
-    let s0 = |x: u32| x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3);
-    let s1 = |x: u32| x.rotate_right(17) ^ x.rotate_right(19) ^ (x >> 10);
     let (lo, hi) = (|x: u32| (x & 0xffff) as i64, |x: u32| (x >> 16) as i64);
     let mut d_prev = [[0i64; 8]; 3]; // d1, d2, d3 of the previous row
     let mut scratch = [F::ZERO; WIDTH];
@@ -207,8 +205,9 @@ fn write_rows(rows: &[RowD], v: &mut [F], previous: &[RowD]) {
             let kv = if round { K[4 * r + k] } else { 0 };
             // delay line
             let x = if k < 3 { p.w[k + 1] } else { rd.w[0] };
-            d[2][2 * k] = lo(p.w[k]) + lo(s0(x));
-            d[2][2 * k + 1] = hi(p.w[k]) + hi(s0(x));
+            let sigma0 = sha::small_sigma0(x);
+            d[2][2 * k] = lo(p.w[k]) + lo(sigma0);
+            d[2][2 * k + 1] = hi(p.w[k]) + hi(sigma0);
             let m7 = if k < 3 { rd.w[k + 1] } else { 0 };
             d[1][2 * k] = d_prev[2][2 * k] + lo(m7);
             d[1][2 * k + 1] = d_prev[2][2 * k + 1] + hi(m7);
@@ -227,8 +226,8 @@ fn write_rows(rows: &[RowD], v: &mut [F], previous: &[RowD]) {
                     hi(rd.e[k]) - hi(a4) + hi(sg0) + hi(mjv) - hi(rd.a[k]),
                 ],
                 [
-                    lo(s1(w2)) + d_prev[0][2 * k] - lo(rd.w[k]),
-                    hi(s1(w2)) + d_prev[0][2 * k + 1] - hi(rd.w[k]),
+                    lo(sha::small_sigma1(w2)) + d_prev[0][2 * k] - lo(rd.w[k]),
+                    hi(sha::small_sigma1(w2)) + d_prev[0][2 * k + 1] - hi(rd.w[k]),
                 ],
             ];
             if i < previous.len() {
@@ -281,7 +280,7 @@ pub fn fill(instance: &Instance, families: &[Family]) -> RowMajorMatrix<F> {
         .families
         .par_iter()
         .enumerate()
-        .map(|(i, &index)| Gen::family(&families[index], instance.base + i as u32 + 1))
+        .map(|(i, &index)| Gen::family(&families[index], instance.base() + i as u32 + 1))
         .collect();
     let mut jobs = Vec::with_capacity(rows.len());
     let mut previous = &[][..];
@@ -295,7 +294,7 @@ pub fn fill(instance: &Instance, families: &[Family]) -> RowMajorMatrix<F> {
     jobs.into_par_iter().for_each(|(previous, family, chunk)| {
         write_rows(family, chunk, previous);
     });
-    let mid = instance.base + rows.len() as u32;
+    let mid = instance.base() + rows.len() as u32;
     let padding = RowD::blank(Kind::P, mid);
     let prefix = (rest.len() / WIDTH).min(4);
     write_rows(&vec![padding; prefix], rest, previous);

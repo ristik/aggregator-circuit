@@ -134,7 +134,9 @@ fn whole_family_packing_and_renumbering() {
     let families = [one, two, shared].repeat(16);
     let plan = pack(&families, &[512; 4]).unwrap();
     let mut seen = vec![false; families.len()];
-    for instance in &plan.instances {
+    for (j, instance) in plan.instances.iter().enumerate() {
+        assert_eq!(instance.base(), base(j));
+        assert_eq!(base(j), (j as u32) << 24);
         let mut used = 0;
         for (i, &index) in instance.families().iter().enumerate() {
             assert!(!seen[index]);
@@ -145,7 +147,7 @@ fn whole_family_packing_and_renumbering() {
         assert!(used <= instance.height());
         let trace = fill(instance, &families);
         assert!(
-            check_all_constraints(&HashAir, &trace, &[F::from_u32(instance.base())], Some(1))
+            check_all_constraints(&HashAir, &trace, &[F::from_u32(base(j))], Some(1))
                 .failures
                 .is_empty()
         );
@@ -153,27 +155,32 @@ fn whole_family_packing_and_renumbering() {
     assert!(seen.into_iter().all(|v| v));
     assert!(pack(&families, &[512; 3]).is_none());
     assert!(pack(&families, &[512; 5]).is_none());
-    assert!(valid_bases(&[0, 1 << 24]));
-    assert!(!valid_bases(&[0, 0]));
     // First fit leaves 8 and 13 rows, but a different allocation fits.
     let mut tight = vec![one; 28];
     tight.extend([two; 14]);
     tight.push(one);
-    assert!(pack(&tight, &[512, 512]).is_some());
+    assert!(pack(&tight, &[512, 512]).is_none());
 
     // Exactly full bins require a different allocation of shared families.
     let mut exact = vec![shared; 2473];
     exact.extend(vec![two; 3457]);
     exact.extend(vec![one; 560]);
-    let plan = pack(&exact, &[65536; 4]).unwrap();
-    for instance in plan.instances {
-        let used = instance
-            .families()
-            .iter()
-            .map(|&i| exact[i].rows())
-            .sum::<usize>();
-        assert_eq!(used, instance.height());
+    assert!(pack(&exact, &[65536; 4]).is_none());
+
+    // At the sufficient bound, the final shared family still fits.
+    let mut boundary = Vec::new();
+    for _ in 0..3 {
+        boundary.extend([two; 8]);
+        boundary.extend([one; 10]);
     }
+    boundary.extend([two; 9]);
+    boundary.extend([one; 8]);
+    boundary.push(shared);
+    assert_eq!(
+        boundary.iter().map(Family::rows).sum::<usize>() + 52 * 3,
+        512 * 4
+    );
+    assert!(pack(&boundary, &[512; 4]).is_some());
 }
 
 // DebugConstraintBuilder numbers assertions in evaluation order. Distinguish

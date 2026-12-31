@@ -45,17 +45,26 @@ enum Table {
 impl BaseAir<F> for Table {
     fn width(&self) -> usize {
         match self {
-            Self::Hash => WIDTH,
+            Self::Hash => HashAir.width(),
             Self::Request => TUPLE_WIDTH + 1,
         }
     }
     fn num_public_values(&self) -> usize {
-        usize::from(matches!(self, Self::Hash))
+        match self {
+            Self::Hash => HashAir.num_public_values(),
+            Self::Request => 0,
+        }
     }
     fn main_next_row_columns(&self) -> Vec<usize> {
         match self {
-            Self::Hash => (0..WIDTH).collect(),
+            Self::Hash => HashAir.main_next_row_columns(),
             Self::Request => vec![],
+        }
+    }
+    fn max_constraint_degree(&self) -> Option<usize> {
+        match self {
+            Self::Hash => HashAir.max_constraint_degree(),
+            Self::Request => None,
         }
     }
 }
@@ -150,10 +159,8 @@ fn round_trip(families: &[Family], heights: &[usize]) {
     traces.push(requests(families, &plan.mids));
     let mut airs = vec![Table::Hash; heights.len()];
     airs.push(Table::Request);
-    let mut public: Vec<_> = plan
-        .instances
-        .iter()
-        .map(|i| vec![F::from_u32(i.base())])
+    let mut public: Vec<_> = (0..heights.len())
+        .map(|j| vec![F::from_u32(base(j))])
         .collect();
     public.push(vec![]);
     let refs = traces.iter().collect::<Vec<_>>();
@@ -273,6 +280,42 @@ fn mismatched_requests_fail_on_hash_bus() {
     let Family::One(value) = families[0] else {
         unreachable!()
     };
+    let Family::Shared(first, second, third) = families[2] else {
+        unreachable!()
+    };
+    let shifted = [Family::Shared(
+        first,
+        second,
+        Block {
+            packing: Packing::Shifted,
+            ..third
+        },
+    )];
+    let plan = pack(&shifted, &[512]).unwrap();
+    let trace = fill(&plan.instances[0], &shifted);
+    let requests_for_third = requests(&shifted, &plan.mids);
+    let rows = requests_for_third.values.as_chunks::<20>().0;
+    assert_eq!(
+        [rows[5][2], rows[6][2], rows[7][2]],
+        [15, 16, 8].map(F::from_u32)
+    );
+    check(&trace, &requests_for_third);
+
+    // A node and a value at the same mid cannot reuse the first block's
+    // output as the value digest. The shifted pieces belong to position 2.
+    let shared = [Family::Shared(
+        Block { out: true, ..first },
+        second,
+        Block {
+            out: false,
+            ..value
+        },
+    )];
+    let trace = fill(&plan.instances[0], &shared);
+    let mut combined = requests(&[Family::Two(first, second), families[0]], &[1, 1]);
+    combined.values.as_chunks_mut::<20>().0[7] = request(1, 2, &Sha256::digest(first.bytes), false);
+    reject(&trace, &combined);
+
     let continued = [Family::Two(
         value,
         Block {

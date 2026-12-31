@@ -8,7 +8,7 @@ mod trace;
 
 pub use air::HashAir;
 pub use columns::WIDTH;
-pub use pack::{Instance, Plan, pack, valid_bases};
+pub use pack::{Instance, Plan, base, pack};
 pub use trace::fill;
 
 pub const HASH: &str = "HASH";
