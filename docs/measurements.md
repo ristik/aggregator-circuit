@@ -65,3 +65,23 @@ The first series used the Mac, and the next two used the Ryzen. The last command
 | 1000 / 1 M | 18 / 3 | 2 | 83.403 | 886.503 | 5733.242 | 79.743 | 1784584 | 5.861 |
 | 1000 / 100 M | 19 / 3 | 1 | 98.917 | 1983.088 | 11513.210 | 80.080 | 1826376 | 11.705 |
 | 1000 / 100 M | 19 / 3 | 2 | 97.703 | 1978.842 | 11481.294 | 79.426 | 1826376 | 11.709 |
+
+## Recorded aggregator batches
+
+The memory backend of ristik/aggregator-go at `e7a77c9` produced eight consecutive committed rounds for each batch size. A local Go test overlay used the backend's snapshot, consistency proof and reference verification helpers. Each series started with an empty tree and a seeded generator for 32-byte keys and transaction hashes. Reference time was 1,800,000,000 plus the round number. Each round was verified and committed before the next snapshot. No public network was involved.
+
+On the M5 Pro, all 16 envelopes proved and self-verified at rate 1/4 using 18 workers. Selected rounds below show the actual old-leaf counts. The envelope is the plain proof. The STARK byte count includes the revision-1 header.
+
+| Leaves | Round | Old leaves | Envelope bytes | log₂ height / Hash count | Check + rows ms | Fill ms | Prove ms | Self-verify ms | STARK bytes |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 250 | 2 | 250 | 28,683 | 14 / 3 | 27.148 | 18.496 | 126.329 | 11.256 | 861,779 |
+| 250 | 8 | 1,750 | 48,663 | 15 / 3 | 26.415 | 33.459 | 229.003 | 10.953 | 883,805 |
+| 1,000 | 1 | 0 | 69,002 | 15 / 3 | 42.160 | 39.860 | 218.473 | 10.587 | 887,261 |
+| 1,000 | 8 | 7,000 | 193,926 | 17 / 3 | 28.466 | 117.804 | 813.890 | 10.872 | 924,845 |
+
+```sh
+RUSTFLAGS="-Ctarget-cpu=native" cargo build --locked --release --bin prove-file
+RAYON_NUM_THREADS=18 target/release/prove-file record.json --rate 1/4
+```
+
+The JSON record has hexadecimal strings `envelope`, `old` and `new`, plus integer `tau` and `n`. For an absent old root use null or an empty string. The caller supplies the authenticated statement. The [stored vector](../testdata/integration.json) is also a valid input.

@@ -5,12 +5,12 @@ use verifier::Rate;
 fn run(leaves: usize, old_millions: usize, rate: Rate) -> Result<String, String> {
     let (envelope, statement) = prover::workload(leaves, old_millions)?;
     let output = prover::prove(&envelope, statement, rate, None).map_err(|e| format!("{e:?}"))?;
-    summary(
+    Ok(summary(
         &output,
         rate,
         leaves,
         &format!("old_millions={old_millions}"),
-    )
+    ))
 }
 
 fn main() -> Result<(), String> {

@@ -3,11 +3,12 @@ set -eu
 
 # Distinct target directories force independent builds. Remap the source,
 # registry and output directories so the archive does not encode their paths.
-base=$(mktemp -d)
+mkdir -p target
+base=$(mktemp -d "$PWD/target/repro.XXXXXX")
 trap 'rm -rf "$base"' EXIT
 for build in first second; do
     export CARGO_TARGET_DIR="$base/$build"
-    export RUSTFLAGS="--remap-path-prefix=$PWD=workspace --remap-path-prefix=$CARGO_TARGET_DIR=target --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo"
+    export RUSTFLAGS="--remap-path-prefix=$PWD=workspace --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$CARGO_TARGET_DIR=target"
     cargo build --locked --release -p verifier-c
     cp "$CARGO_TARGET_DIR/release/libverifier_c.a" "$base/$build.a"
 done

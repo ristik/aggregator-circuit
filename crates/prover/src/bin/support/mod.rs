@@ -1,25 +1,22 @@
 use std::process::Command;
 use verifier::Rate;
 
-pub fn summary(
-    output: &prover::Output,
-    rate: Rate,
-    leaves: usize,
-    workload: &str,
-) -> Result<String, String> {
-    let shape = output.shape.ok_or("empty proof")?;
-    Ok(format!(
+pub fn summary(output: &prover::Output, rate: Rate, leaves: usize, workload: &str) -> String {
+    let (height, hashes, cells) = output.shape.map_or((0, 0, 0), |shape| {
+        (shape.height(), shape.hashes(), shape.cells())
+    });
+    format!(
         "rate=1/{} leaves={leaves} {workload} height={} hashes={} cells={} check_rows_ms={:.3} fill_ms={:.3} prove_ms={:.3} self_verify_ms={:.3} bytes={}",
         1 << (rate as u8),
-        shape.height(),
-        shape.hashes(),
-        shape.cells(),
+        height,
+        hashes,
+        cells,
         output.check_rows.as_secs_f64() * 1000.,
         output.filling.as_secs_f64() * 1000.,
         output.proving.as_secs_f64() * 1000.,
         output.verifying.as_secs_f64() * 1000.,
         output.bytes.len()
-    ))
+    )
 }
 
 pub fn parse_rate(value: &str) -> Result<Rate, String> {
