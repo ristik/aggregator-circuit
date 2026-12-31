@@ -25,6 +25,22 @@ jobs:
         if: matrix.features == ''
       - run: cargo test --locked --release -p verifier --features compiled-setup --lib generated_layout_covers_all_shapes -- --ignored
         if: matrix.features == '--all-features'
+  sp1-history:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - name: Install SP1 6.10.0
+        run: |
+          curl -fsSL https://sp1up.succinct.xyz | bash
+          ~/.sp1/bin/sp1up --version 6.10.0
+          echo "$HOME/.sp1/bin" >> "$GITHUB_PATH"
+      - run: sh sp1/history/build.sh
+      - run: cargo build --locked --release --manifest-path sp1/history/host/Cargo.toml
+      - name: Compare the program key
+        run: |
+          sp1/history/host/target/release/sp1-history key > target/study/program.hex
+          cmp sp1/history/program.hex target/study/program.hex
   export:
     runs-on: ubuntu-latest
     defaults:
