@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod bus;
+
 use hash_air::{Block, Family, Packing, Plan};
 use native::{Envelope, Message, Statement, Trace};
 use p3_batch_stark::{StarkInstance, prove_batch};
