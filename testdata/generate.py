@@ -106,7 +106,7 @@ def edits(samples):
     """Section 14. Store only changed cells relative to a valid vector."""
     cases = {}
 
-    def case(name, base, change):
+    def case(name, base, change, only=None):
         source = samples[base]
         rows = []
         for cells in source["rows"]:
@@ -120,6 +120,9 @@ def edits(samples):
         pv = dict(old_root=p[:16], old_absent=p[16], new_root=p[17:33],
                   tau0=p[33], tau12=p[34], tau3=p[35], n=p[36])
         change(rows, pv)
+        if only is not None:
+            failures = {part for part, *_ in tm.check_tree(rows, pv, first_only=False)}
+            assert failures == {only}, (name, failures)
         why = []
         assert not tm.circuit_accepts(rows, pv, why=why), name
         before = source["rows"] + [p]
@@ -188,6 +191,40 @@ def edits(samples):
     case("shared left digest",3,flip(5,"lh0",0))
     case("shared identifier",3,set_cell(5,"mido",999))
     case("old request without both children",1,set_cell(-1,"ob",1))
+
+    # Isolate each constraint even when several checks normally reject the same edit.
+    def new_root(rows, pv):
+        pv["new_root"][0] ^= 1
+
+    def leaf_counter(rows, pv):
+        for row in rows:
+            if tm.real(row):
+                row["cnt"] += 1
+        pv["n"] += 1
+
+    def clear_advice(rows, pv):
+        rows[42].update(radv=0, rb=[0]*16, rdb=[0]*8)
+
+    def opaque_right(rows, pv):
+        rows[33].update(kV=0, kS=1)
+        rows[34].update(radv=0, rb=[0]*16, rdb=[0]*8)
+
+    def own_limb(rows, pv):
+        rows[60]["reg"][0] ^= 1 << 15
+
+    case("new root", 0, new_root, "T15.h1")
+    case("first index", 0, set_cell(0, "idx", 5), "T14.idx")
+    case("index on padding", 0, set_cell(1, "idx", 5), "T17.idx")
+    case("leaf counter", 0, leaf_counter, "T17.cnt")
+    case("advice of the right child", 2, clear_advice, "T19.radv")
+    case("opaque right and new", 2, opaque_right, "T12.newr")
+    case("earlier limb on the right", 1, flip(-2, "reg", 0), "T21.pre")
+    case("own limb with one advised child", 2, own_limb, "T11.limb")
+    case("opening bits", 5, flip(13, "lb", 0), "T10.dec")
+    case("bit index on padding", 0, flip(1, "oi", 0), "T3.oi")
+    case("left flag on padding", 0, set_cell(1, "lho", 1), "T2.lho")
+    case("right flag on padding", 0, set_cell(1, "rho", 1), "T2.rho")
+    case("right advice on padding", 0, set_cell(0, "radv", 1), "T2.radv")
     return cases
 
 
