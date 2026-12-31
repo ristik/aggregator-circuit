@@ -17,7 +17,15 @@ python3 crates/verifier-c/tests/stack.py target/c-api/check target/c-api/proof.b
 sh crates/verifier-c/tests/reproduce.sh
 ```
 
-The stack probe calls warm-up and verifies the stored proof on a fresh pthread in each child process. It searches whole pages up to 512 KiB. On the M5 Pro, macOS arm64 with Rust 1.101.0, 32 KiB passed and 16 KiB failed. This is a measurement for that binary and input. The smoke tests use 512 KiB. The reproducibility check compares two independent release builds with path remapping and prints the archive and header hashes.
+The stack probe calls warm-up and verifies the stored proof on a fresh pthread in each child process. It searches whole pages up to 512 KiB. The results only cover the measured binary and vector. The smoke tests use 512 KiB. The reproducibility check compares two independent release builds with path remapping. These results use Rust 1.101.0 and the release configuration at `6ba1184`.
+
+| Platform | Page bytes | Smallest passing stack | Previous failed size | SHA-256 of both clean archives |
+|---|---:|---:|---:|---|
+| macOS arm64 | 16,384 | 32,768 | 16,384 | `a63f337477c57ba2e4ddf26d96db79926f4a15c2fcf146ed2fa0e9fb7c27b75a` |
+| Ubuntu amd64 | 4,096 | 36,864 | 32,768 | `ebc454f2cb2505133c645fd1bc9a4f32af70bb106ab172df5da4defd74c5530a` |
+| Ubuntu arm64 | 4,096 | 131,072 | 126,976 | `8a461f89cfd162c91b48ea7bb0517d145427090ab7cad15c7f7305a2aea100db` |
+
+The header SHA-256 is `a475a5b35596e67a3c6a7751060f427e38d97ced50b13f0f99d0185a58b35342` on all three platforms.
 
 The [exercise](examples/exercise.rs) prepares proofs for three shapes before timing any calls. Use one Rayon thread for comparable measurements. The optional argument runs the deterministic input loop for the specified number of seconds after seed preparation.
 
