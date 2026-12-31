@@ -45,25 +45,25 @@ enum Table {
 impl BaseAir<F> for Table {
     fn width(&self) -> usize {
         match self {
-            Self::Hash => HashAir.width(),
+            Self::Hash => BaseAir::<F>::width(&HashAir),
             Self::Request => TUPLE_WIDTH + 1,
         }
     }
     fn num_public_values(&self) -> usize {
         match self {
-            Self::Hash => HashAir.num_public_values(),
+            Self::Hash => BaseAir::<F>::num_public_values(&HashAir),
             Self::Request => 0,
         }
     }
     fn main_next_row_columns(&self) -> Vec<usize> {
         match self {
-            Self::Hash => HashAir.main_next_row_columns(),
+            Self::Hash => BaseAir::<F>::main_next_row_columns(&HashAir),
             Self::Request => vec![],
         }
     }
     fn max_constraint_degree(&self) -> Option<usize> {
         match self {
-            Self::Hash => HashAir.max_constraint_degree(),
+            Self::Hash => BaseAir::<F>::max_constraint_degree(&HashAir),
             Self::Request => None,
         }
     }

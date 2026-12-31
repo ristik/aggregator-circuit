@@ -155,10 +155,10 @@ fn whole_family_packing_and_renumbering() {
     assert!(seen.into_iter().all(|v| v));
     assert!(pack(&families, &[512; 3]).is_none());
     assert!(pack(&families, &[512; 5]).is_none());
-    // First fit leaves 8 and 13 rows, but a different allocation fits.
-    let mut tight = vec![one; 28];
-    tight.extend([two; 14]);
-    tight.push(one);
+    // First fit leaves 26 and 22 rows before the final 35-row family.
+    // A different allocation could fit 3 + 13 and 24 + 2 families.
+    let mut tight = vec![one; 27];
+    tight.extend([two; 15]);
     assert!(pack(&tight, &[512, 512]).is_none());
 
     // Exactly full bins require a different allocation of shared families.
@@ -232,6 +232,74 @@ fn part(index: usize) -> &'static str {
             "H14.d1", "H14.d1", "H14.lo", "H14.hi",
         ][(index - 587) % 12],
         _ => panic!("unexpected constraint {index}"),
+    }
+}
+
+#[test]
+fn random_rows_match_model_evaluations() {
+    use p3_air::DebugConstraintBuilder;
+    use p3_matrix::{dense::RowMajorMatrixView, stack::ViewPair};
+    use std::collections::BTreeMap;
+
+    let vector: serde_json::Value =
+        serde_json::from_str(include_str!("../../../testdata/hash_eval.json")).unwrap();
+    let field = |v: &serde_json::Value| F::from_u64(v.as_u64().unwrap());
+    let public = [field(&vector[0])];
+    let rows = vector[1].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    let rows = rows
+        .iter()
+        .map(|row| {
+            let cells = row.as_array().unwrap();
+            assert_eq!(cells.len(), WIDTH);
+            cells.iter().map(field).collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let builder =
+        InteractionSymbolicBuilder::<F, EF>::from_air(&HashAir, AirLayout::from_air::<F>(&HashAir));
+    let constraints = builder.base_constraints();
+    let branches = &builder.exclusive_interactions()[0].branches;
+    for i in 0..3 {
+        let main = ViewPair::new(
+            RowMajorMatrixView::new_row(rows[i].as_slice()),
+            RowMajorMatrixView::new_row(rows[(i + 1) % 3].as_slice()),
+        );
+        let empty = RowMajorMatrixView::new(&[], 0);
+        let row = DebugConstraintBuilder::new(
+            i,
+            main,
+            ViewPair::new(empty, empty),
+            &public,
+            F::from_bool(i == 0),
+            F::from_bool(i == 2),
+            F::from_bool(i != 2),
+            &[],
+        );
+        let mut offsets = BTreeMap::new();
+        for (index, expression) in constraints.iter().enumerate() {
+            let name = part(index);
+            let offset = offsets.entry(name).or_insert(0usize);
+            let expected = field(&vector[2][i][name][*offset]);
+            assert_eq!(
+                expression.resolve(&row),
+                expected,
+                "row {i}, {name}, constraint {index}"
+            );
+            *offset += 1;
+        }
+        assert_eq!(offsets.values().sum::<usize>(), 635);
+        for (j, branch) in branches.iter().enumerate() {
+            let expected = &vector[3][i][j];
+            assert_eq!(branch.flag.resolve(&row), field(&expected[0]));
+            assert_eq!(branch.count.resolve(&row), field(&expected[1]));
+            for (k, expression) in branch.fields.iter().enumerate() {
+                assert_eq!(
+                    expression.resolve(&row),
+                    field(&expected[2][k]),
+                    "row {i}, branch {j}, field {k}"
+                );
+            }
+        }
     }
 }
 
