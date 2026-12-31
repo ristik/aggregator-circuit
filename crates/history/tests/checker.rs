@@ -239,6 +239,10 @@ fn certificate_intervals() {
         ..tip
     };
     assert_eq!(
+        check_certificate(&state, &after, None, None),
+        Coverage::Pending
+    );
+    assert_eq!(
         check_certificate(&state, &after, proof(entries.len() - 1), None),
         Coverage::Pending
     );

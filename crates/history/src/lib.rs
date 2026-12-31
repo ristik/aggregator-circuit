@@ -235,13 +235,13 @@ pub fn check_certificate(
     if certificate.shard != state.shard {
         return NotOnChain;
     }
+    if certificate.round > state.round && preceding.is_none() && next.is_none() {
+        return Pending;
+    }
     let valid = |entry: &Entry, path: &Path| {
         entry.shard == state.shard && path.check(entry, state.count, state.digest)
     };
     if certificate.previous != certificate.root {
-        if certificate.round > state.round && preceding.is_none() && next.is_none() {
-            return Pending;
-        }
         return if preceding.is_some_and(|(entry, path)| entry == certificate && valid(entry, path))
             && next.is_none()
         {

@@ -21,6 +21,11 @@ pub fn certificate_root(field: Option<&[u8]>, initial: bool) -> Result<Digest, E
 pub struct Shard([u8; 33]);
 
 impl Shard {
+    /// Return the certificate representation, without the fixed-width padding.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0[..=self.depth() / 8]
+    }
+
     pub(crate) fn depth(self) -> usize {
         let last = self.0.iter().rposition(|&b| b != 0).unwrap();
         8 * last + 7 - self.0[last].trailing_zeros() as usize

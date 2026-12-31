@@ -308,8 +308,10 @@ fn replay(
     for (shard, r) in &chains {
         let last = r.previous.as_ref().ok_or("missing round")?.0.round;
         println!(
-            "shard={shard:?} first_round={} last_round={last} skipped_rounds={}",
-            r.first, r.skipped
+            "shard={} first_round={} last_round={last} skipped_rounds={}",
+            hex::encode(shard.as_bytes()),
+            r.first,
+            r.skipped
         );
     }
     println!(
