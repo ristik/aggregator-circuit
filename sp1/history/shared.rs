@@ -36,7 +36,7 @@ pub fn public(key: Key, g: &Genesis, chains: &[Chain]) -> Public {
 
 pub fn encode(key: Key, genesis: Digest, network: NetworkState) -> Public {
     let mut bytes = [0; 104];
-    for (dst, word) in bytes[..32].chunks_exact_mut(4).zip(key) {
+    for (dst, word) in bytes[..32].as_chunks_mut::<4>().0.iter_mut().zip(key) {
         dst.copy_from_slice(&word.to_le_bytes());
     }
     bytes[32..64].copy_from_slice(&genesis);
