@@ -30,6 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
       - name: Install SP1 6.10.0
         run: |
           curl -fsSL https://sp1up.succinct.xyz | bash
@@ -41,6 +42,11 @@ jobs:
         run: |
           sp1/history/host/target/release/sp1-history key > target/study/program.hex
           cmp sp1/history/program.hex target/study/program.hex
+      - run: cargo build --locked --release -p history
+      - name: Check guest refusals
+        run: |
+          test_bin=$(cargo test --locked --release --manifest-path sp1/history/host/Cargo.toml --no-run --message-format=json | jq -r 'select(.profile.test and .executable != null) | .executable')
+          "$test_bin" --ignored --exact tests::guest_refusals
   export:
     runs-on: ubuntu-latest
     defaults:
