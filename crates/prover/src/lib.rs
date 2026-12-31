@@ -87,6 +87,8 @@ fn renumber(trace: &mut Trace, plan: &Plan) {
 
 /// Prove a decoded envelope. The native postorder pass validates the roots
 /// and batch as it produces the witness. An empty round has no STARK.
+/// For each instance count we try the smallest height that packs, as in
+/// section 13.7. The byte limit applies to the actual serialized proof.
 pub fn prove(
     envelope: &Envelope,
     statement: Statement,
@@ -195,4 +197,18 @@ pub fn prove_bytes(
         rate,
         cap,
     )
+}
+
+#[cfg(test)]
+#[test]
+fn next_shape_after_a_first_fit_miss() {
+    let block = blocks(&[0; 40], Packing::Shifted)[0];
+    let mut families = vec![Family::One(block); 27];
+    families.extend([Family::Two(block, block); 15]);
+    let shapes = candidates(&families, 32, Rate::Quarter);
+    let fits = |s: Shape| hash_air::pack(&families, &vec![s.height(); s.hashes()]).is_some();
+    assert_eq!((shapes[0].height(), shapes[0].hashes()), (512, 2));
+    assert!(!fits(shapes[0]));
+    let next = shapes.into_iter().find(|&s| fits(s)).unwrap();
+    assert_eq!((next.height(), next.hashes()), (1024, 1));
 }

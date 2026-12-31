@@ -24,3 +24,7 @@ p3-security.workspace = true
 p3-sha256.workspace = true
 p3-symmetric.workspace = true
 p3-uni-stark.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+serde_json.workspace = true

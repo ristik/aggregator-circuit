@@ -161,9 +161,9 @@ fn prefix(shape: Shape, airs: &[AirKind]) -> Result<Vec<u8>, Error> {
     ]);
     for (i, air) in airs.iter().enumerate() {
         let (kind, perm, base) = if i == 0 {
-            (0, 55, 0)
+            (0, 11, 0)
         } else {
-            (1, 10, hash_air::base(i - 1) as usize)
+            (1, 2, hash_air::base(i - 1) as usize)
         };
         push(&[
             kind,
@@ -378,6 +378,35 @@ mod tests {
     }
 
     #[test]
+    fn revision_one_transcript_vector() {
+        let vector: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/integration.json")).unwrap();
+        let shape = Shape::new(Rate::Quarter, 9, 1).unwrap();
+        let setup = Setup::new(shape).unwrap();
+        let prefix_bytes = hex::decode(vector["prefix"].as_str().unwrap()).unwrap();
+        assert_eq!(prefix(shape, &setup.airs).unwrap(), prefix_bytes);
+        let public: Vec<Vec<u32>> = serde_json::from_value(vector["public"].clone()).unwrap();
+        let statement = Statement {
+            old: None,
+            new: Some(
+                hex::decode(vector["new"].as_str().unwrap())
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            ),
+            tau: vector["tau"].as_u64().unwrap(),
+            n: 1,
+        };
+        assert_eq!(
+            setup.public_values(statement).unwrap(),
+            public
+                .iter()
+                .map(|row| row.iter().copied().map(F::from_u32).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn layout_and_prefix() {
         let shape = Shape::new(Rate::Quarter, 9, 2).unwrap();
         let setup = Setup::new(shape).unwrap();
@@ -407,7 +436,7 @@ mod tests {
             213,
             0,
             37,
-            55,
+            11,
             2,
             0,
             1,
@@ -415,7 +444,7 @@ mod tests {
             496,
             0,
             1,
-            10,
+            2,
             2,
             0,
             1,
@@ -423,7 +452,7 @@ mod tests {
             496,
             0,
             1,
-            10,
+            2,
             2,
             1 << 24,
             18,

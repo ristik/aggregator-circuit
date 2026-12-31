@@ -269,3 +269,20 @@ fn reject_changes(bytes: &[u8], s: Statement) {
     changed[73..81].copy_from_slice(&tau.to_be_bytes());
     reject(&changed, Statement { tau, ..s });
 }
+
+#[test]
+fn revision_one_wire_vector() {
+    let vector: serde_json::Value =
+        serde_json::from_str(include_str!("../../../testdata/integration.json")).unwrap();
+    let bytes = hex::decode(vector["proof"].as_str().unwrap()).unwrap();
+    let envelope =
+        Envelope::decode(&hex::decode(vector["envelope"].as_str().unwrap()).unwrap()).unwrap();
+    let statement = Statement {
+        old: None,
+        new: root(&vector["new"]),
+        tau: vector["tau"].as_u64().unwrap(),
+        n: 1,
+    };
+    assert!(envelope.verify(statement));
+    verify(&bytes, statement, Rate::Quarter).unwrap();
+}

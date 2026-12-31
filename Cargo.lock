@@ -919,6 +919,7 @@ name = "verifier"
 version = "0.1.0"
 dependencies = [
  "hash-air",
+ "hex",
  "native",
  "p3-air",
  "p3-baby-bear",
@@ -936,6 +937,7 @@ dependencies = [
  "p3-symmetric",
  "p3-uni-stark",
  "postcard",
+ "serde_json",
  "tree-air",
 ]
 
