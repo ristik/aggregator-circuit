@@ -1,0 +1,13 @@
+[package]
+name = "native"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+sha2.workspace = true
+
+[dev-dependencies]
+rsmt-verify.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
