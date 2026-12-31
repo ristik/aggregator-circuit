@@ -12,12 +12,34 @@ jobs:
       - run: rustup toolchain install
       - run: cargo fmt --all --check
         if: matrix.features == ''
+      - run: |
+          rustup target add riscv32im-unknown-none-elf
+          cargo build --locked -p history --no-default-features --lib --target riscv32im-unknown-none-elf
+          cargo test --locked -p history --no-default-features
+          python3 model/history.py
+          git diff --exit-code -- testdata/history.json
+        if: matrix.features == ''
       - run: cargo clippy --locked --workspace --all-targets ${{ matrix.features }} -- -D warnings
       - run: cargo test --locked --workspace ${{ matrix.features }}
       - run: cargo test --locked --release -p prover --lib mismatched_witnesses_are_refused
         if: matrix.features == ''
       - run: cargo test --locked --release -p verifier --features compiled-setup --lib generated_layout_covers_all_shapes -- --ignored
         if: matrix.features == '--all-features'
+  export:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/export
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.7'
+          cache-dependency-path: tools/export/go.sum
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet -mod=readonly ./...
+      - run: go test -mod=readonly ./...
+      - run: go build -mod=readonly ./...
   c-interface:
     strategy:
       matrix:

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -48,6 +49,24 @@ type round struct {
 	Leaves      [][2]string `json:"leaves"`
 }
 
+const header = "{\"format\":\"aggregator-history-v2\"}\n"
+
+func (r round) validate() error {
+	previous, root := r.Previous, r.Root
+	if r.Position == 0 {
+		if previous == "" {
+			previous = strings.Repeat("0", 64)
+		}
+		if root == "" {
+			root = strings.Repeat("0", 64)
+		}
+	}
+	if len(r.Leaves) == 0 && !strings.EqualFold(previous, root) {
+		return fmt.Errorf("block %d: changed root without leaves", r.Index)
+	}
+	return nil
+}
+
 func readRound(ctx context.Context, db *mongo.Database, b block, position uint64) (round, error) {
 	index, err := strconv.ParseUint(b.Index.String(), 10, 64)
 	if err != nil {
@@ -74,15 +93,26 @@ func readRound(ctx context.Context, db *mongo.Database, b block, position uint64
 		}
 		out.Leaves = append(out.Leaves, [2]string{r.Key, r.Data.Transaction})
 	}
-	return out, leaves.Err()
+	if err := leaves.Err(); err != nil {
+		return round{}, err
+	}
+	return out, out.validate()
 }
 
 // Only a newline terminates a committed round. Check the last complete line
 // against the source before appending, including its proposal's records.
 func resume(f *os.File) (round, []byte, error) {
 	reader := bufio.NewReader(f)
+	first, err := reader.ReadString('\n')
+	if errors.Is(err, io.EOF) && first == "" {
+		_, err = f.WriteString(header)
+		return round{}, nil, err
+	}
+	if err != nil || first != header {
+		return round{}, nil, errors.New("invalid history export header")
+	}
 	var last []byte
-	var offset int64
+	offset := int64(len(header))
 	for {
 		line, err := reader.ReadBytes('\n')
 		if errors.Is(err, io.EOF) {
@@ -112,22 +142,29 @@ func resume(f *os.File) (round, []byte, error) {
 }
 
 func export(ctx context.Context, db *mongo.Database, f *os.File) error {
+	blocksCollection := db.Collection("blocks")
+	var end block
+	err := blocksCollection.FindOne(ctx, bson.M{"finalized": true}, options.FindOne().SetSort(bson.D{{Key: "index", Value: -1}}).SetProjection(bson.M{"index": 1})).Decode(&end)
+	if err != nil {
+		return err
+	}
 	tip, last, err := resume(f)
 	if err != nil {
 		return err
 	}
-	filter := bson.M{"finalized": true}
+	bounds := bson.M{"$lte": end.Index}
+	filter := bson.M{"finalized": true, "index": bounds}
 	position := uint64(0)
 	if last != nil {
 		index, err := primitive.ParseDecimal128(strconv.FormatUint(tip.Index, 10))
 		if err != nil {
 			return err
 		}
-		filter["index"] = bson.M{"$gte": index}
+		bounds["$gte"] = index
 		position = tip.Position
 	}
 	opts := options.Find().SetSort(bson.D{{Key: "index", Value: 1}}).SetProjection(bson.M{"index": 1, "rootHash": 1, "previousBlockHash": 1, "referenceTime": 1, "unicityCertificate": 1, "proposalId": 1})
-	blocks, err := db.Collection("blocks").Find(ctx, filter, opts)
+	blocks, err := blocksCollection.Find(ctx, filter, opts)
 	if err != nil {
 		return err
 	}
@@ -155,12 +192,16 @@ func export(ctx context.Context, db *mongo.Database, f *os.File) error {
 			return err
 		}
 		position++
+		tip = row
 	}
 	if err := blocks.Err(); err != nil {
 		return err
 	}
 	if last != nil {
 		return errors.New("last export record missing from database")
+	}
+	if strconv.FormatUint(tip.Index, 10) != end.Index.String() {
+		return errors.New("finalized end block missing from export")
 	}
 	return f.Sync()
 }
