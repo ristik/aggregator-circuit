@@ -110,8 +110,7 @@ fn pinned(vk: &SP1VerifyingKey) -> Result<()> {
 }
 
 fn verifying_key() -> Result<SP1VerifyingKey> {
-    let bytes = fs::read(VK).map_err(|e| format!("verifying key: {e}"))?;
-    let vk = decode(&bytes)?;
+    let vk = decode(include_bytes!("../../program.vk"))?;
     pinned(&vk)?;
     Ok(vk)
 }

@@ -2,6 +2,18 @@
 
 The guest processes a span of plain consistency envelopes for the complete initial shard scheme. It uses [history](../../crates/history/README.md) with replay disabled. The host uses the checker’s replay to reconstruct envelopes for changed rounds and compare the resulting commitment. The program supports one sequential predecessor, including the case where a shard stays idle.
 
+## Verify a checkpoint
+
+You need the Rust toolchain and `protoc`. Verification requires no SP1 tools or Docker. From the repository root, run
+
+```sh
+cargo build --locked --release --manifest-path sp1/history/host/Cargo.toml
+sp1/history/host/target/release/sp1-history verify \
+  33aad3c0dcb70ccc065be7e0a251adb32d64e66491a102588887b7d5fbcb3c08 checkpoint.bin
+```
+
+The digest belongs to [networks/regen13.json](../../networks/regen13.json). The [genesis file guide](../../crates/history/README.md#genesis-file) explains how to reproduce its trust-base hash from the public endpoint. No checkpoint file has been published yet. The export used by `check` is private.
+
 ## Build and run
 
 Use SP1 6.10.0, the workspace Rust toolchain, `protoc` and Docker. Run from the repository root.
@@ -41,7 +53,7 @@ genesis=networks/regen13.json
 
 The last command takes the independently pinned 32-byte genesis digest in hex. The reference host uses zero identifiers for synthetic inputs unless given a genesis file. Use `execute` with the same input arguments as `prove` and omit the output path to measure guest work.
 
-For `verify` and `check`, build only the host. These commands load [the serialized verifying key](program.vk) and compare its eight words with the pin. They require neither a guest ELF nor the SP1 toolchain. The `write-key` command regenerates that file from the built guest after checking its identity. The key is bincode 1.3 with fixed-width integers.
+The host embeds [the serialized verifying key](program.vk) and compares its eight words with the pin. You can run `verify` from any directory. The `write-key` command regenerates that file from the built guest after checking its identity. The key is bincode 1.3 with fixed-width integers.
 
 ## Statement and storage
 
