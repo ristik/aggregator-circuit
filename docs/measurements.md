@@ -1,6 +1,6 @@
 # Complete circuit measurements
 
-These runs used revision 1 at commit `4f0f07e`, with equal heights, the pinned Plonky3 revision and native CPU instructions. Each workload ran twice in separate processes. The generator follows [design §16](design.md#16-measurements-commands-and-environment) and creates a balanced stream for the specified old-tree size. Each proof verified.
+The first three timing tables use revision 1 at commit `4f0f07e`, with equal heights, the pinned Plonky3 revision and native CPU instructions. Each workload ran twice in separate processes. The generator follows [design §16](design.md#16-measurements-commands-and-environment) and creates a balanced stream for the specified old-tree size. Each proof verified.
 
 Times are milliseconds. Peak GB is peak resident memory in decimal gigabytes. Check + rows includes the native check and witness preparation. Fill covers the trace matrices. Prove measures the batch prover. Verify includes proof decoding and a fresh setup in this series. The current benchmark reports the prover's own verification separately as `self_verify_ms`, using the setup already prepared for proving. Serialization and workload generation are outside the timed phases.
 
@@ -27,9 +27,9 @@ The first series used the Mac, and the next two used the Ryzen. The last command
 | 1,000 / 1 M | 18 | 3 | 478,674,944 |
 | 1,000 / 100 M | 19 | 3 | 957,349,888 |
 
-## Mac M5 Pro, 18 threads, rate 1/4
+## Mac M5 Pro, 18 threads, rate 1/4, native build
 
-| New / old | log₂ height / Hash count | Run | Check + rows | Fill | Prove | Verify | Proof bytes | Peak GB |
+| New / old | log₂ height / Hash count | Run | Check + rows | Fill | Prove | Verify, first call | Proof bytes | Peak GB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | 250 / 1 M | 16 / 4 | 1 | 50.674 | 78.564 | 574.742 | 47.258 | 1111786 | 3.179 |
 | 250 / 1 M | 16 / 4 | 2 | 44.088 | 75.838 | 605.963 | 54.389 | 1111786 | 3.175 |
@@ -40,9 +40,9 @@ The first series used the Mac, and the next two used the Ryzen. The last command
 | 1000 / 100 M | 19 / 3 | 1 | 32.524 | 433.384 | 14584.335 | 39.205 | 976071 | 13.010 |
 | 1000 / 100 M | 19 / 3 | 2 | 37.526 | 428.106 | 8889.235 | 41.660 | 976071 | 17.248 |
 
-## Ryzen 5 3600, 12 threads, rate 1/4
+## Ryzen 5 3600, 12 threads, rate 1/4, native build
 
-| New / old | log₂ height / Hash count | Run | Check + rows | Fill | Prove | Verify | Proof bytes | Peak GB |
+| New / old | log₂ height / Hash count | Run | Check + rows | Fill | Prove | Verify, first call | Proof bytes | Peak GB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | 250 / 1 M | 16 / 4 | 1 | 88.662 | 255.055 | 2547.792 | 99.775 | 1111786 | 3.146 |
 | 250 / 1 M | 16 / 4 | 2 | 80.966 | 261.932 | 2556.745 | 109.838 | 1111786 | 3.144 |
@@ -53,9 +53,9 @@ The first series used the Mac, and the next two used the Ryzen. The last command
 | 1000 / 100 M | 19 / 3 | 1 | 98.450 | 1958.827 | 17354.328 | 76.839 | 976071 | 19.690 |
 | 1000 / 100 M | 19 / 3 | 2 | 97.069 | 2057.703 | 16712.904 | 80.688 | 976071 | 19.700 |
 
-## Ryzen 5 3600, 12 threads, rate 1/2
+## Ryzen 5 3600, 12 threads, rate 1/2, native build
 
-| New / old | log₂ height / Hash count | Run | Check + rows | Fill | Prove | Verify | Proof bytes | Peak GB |
+| New / old | log₂ height / Hash count | Run | Check + rows | Fill | Prove | Verify, first call | Proof bytes | Peak GB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | 250 / 1 M | 16 / 4 | 1 | 89.539 | 302.683 | 2149.772 | 103.364 | 2097882 | 1.877 |
 | 250 / 1 M | 16 / 4 | 2 | 81.355 | 253.176 | 1941.150 | 102.836 | 2097882 | 1.876 |
@@ -70,7 +70,7 @@ The first series used the Mac, and the next two used the Ryzen. The last command
 
 The memory backend of ristik/aggregator-go at `e7a77c9` produced eight consecutive committed rounds for each batch size. A local Go test overlay used the backend's snapshot, consistency proof and reference verification helpers. Each series started with an empty tree and a seeded generator for 32-byte keys and transaction hashes. Reference time was 1,800,000,000 plus the round number. Each round was verified and committed before the next snapshot. No public network was involved.
 
-On the M5 Pro, all 16 envelopes proved and self-verified at rate 1/4 using 18 workers. Selected rounds below show the actual old-leaf counts. The envelope is the plain proof. The STARK byte count includes the revision-1 header.
+On the M5 Pro, `prove-file` from this repository at `ac7f2d3` proved and self-verified all 16 envelopes at rate 1/4 using 18 workers. Selected rounds below show the actual old-leaf counts. The envelope is the plain proof. The STARK byte count includes the revision-1 header.
 
 | Leaves | Round | Old leaves | Envelope bytes | log₂ height / Hash count | Check + rows ms | Fill ms | Prove ms | Self-verify ms | STARK bytes |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
