@@ -5,6 +5,7 @@ use p3_baby_bear::BabyBear as F;
 use p3_field::{Field, PrimeCharacteristicRing};
 use p3_matrix::dense::RowMajorMatrix;
 use rayon::prelude::*;
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
@@ -106,29 +107,31 @@ impl Gen {
         c.h_out
     }
 
-    fn family(family: &Family, mid: u32) -> Vec<RowD> {
-        let mut g = Gen {
-            rows: Vec::with_capacity(family.rows()),
-            mid,
-        };
-        g.state_row(Kind::Iv, &IV, [[0; 2]; 4]);
+    fn push_family(&mut self, family: &Family) {
+        self.mid += 1;
+        self.state_row(Kind::Iv, &IV, [[0; 2]; 4]);
         let first = match *family {
             Family::One(b) | Family::Two(b, _) | Family::Shared(b, ..) => b,
         };
-        let state = g.compression(IV, first, 0);
+        let state = self.compression(IV, first, 0);
         if let Family::Two(_, second) | Family::Shared(_, second, _) = *family {
-            g.compression(state, second, 1);
+            self.compression(state, second, 1);
         }
         if let Family::Shared(_, _, third) = *family {
             let hin = core::array::from_fn(|k| [state[3 - k], state[7 - k]]);
-            g.state_row(Kind::Ic, &state, hin);
-            g.compression(state, third, 2);
+            self.state_row(Kind::Ic, &state, hin);
+            self.compression(state, third, 2);
         }
-        g.rows
     }
 }
 
+// Expand all 384 bit columns eight cells at a time, low bit first.
+static BITS: LazyLock<[[F; 8]; 256]> = LazyLock::new(|| {
+    std::array::from_fn(|byte| std::array::from_fn(|b| F::from_bool((byte >> b) & 1 != 0)))
+});
+
 fn write_rows(rows: &[RowD], v: &mut [F], previous: &[RowD]) {
+    let bits = &*BITS;
     let inv16 = F::from_u32(1 << 16).inverse();
     let fi = |x: i64| -> F {
         if x >= 0 {
@@ -156,10 +159,17 @@ fn write_rows(rows: &[RowD], v: &mut [F], previous: &[RowD]) {
             Kind::P => {}
         }
         for k in 0..4 {
-            for b in 0..32 {
-                row[A + 32 * k + b] = F::from_bool((rd.a[k] >> b) & 1 == 1);
-                row[E + 32 * k + b] = F::from_bool((rd.e[k] >> b) & 1 == 1);
-                row[W + 32 * k + b] = F::from_bool((rd.w[k] >> b) & 1 == 1);
+            for (start, word) in [(A, rd.a[k]), (E, rd.e[k]), (W, rd.w[k])] {
+                let offset = start + 32 * k;
+                let dst = &mut row[offset..offset + 32];
+                for (chunk, byte) in dst
+                    .as_chunks_mut::<8>()
+                    .0
+                    .iter_mut()
+                    .zip(word.to_le_bytes())
+                {
+                    *chunk = bits[byte as usize];
+                }
             }
             for x in 0..2 {
                 row[hc(k, x, 0)] = F::from_u32(rd.hin[k][x] & 0xffff);
@@ -274,38 +284,92 @@ fn write_rows(rows: &[RowD], v: &mut [F], previous: &[RowD]) {
 
 /// Fill an instance using the same ordered family list passed to pack.
 pub fn fill(instance: &Instance, families: &[Family]) -> RowMajorMatrix<F> {
+    // Amortize allocation and the four-row delay warmup over whole families.
+    // Keep only one group's descriptors per active job, independent of height.
+    const GROUP: usize = 32;
     let mut values = F::zero_vec(instance.height * WIDTH);
     let mut rest = values.as_mut_slice();
-    let rows: Vec<_> = instance
-        .families
-        .par_iter()
-        .enumerate()
-        .map(|(i, &index)| Gen::family(&families[index], instance.base() + i as u32 + 1))
-        .collect();
-    let mut jobs = Vec::with_capacity(rows.len());
-    let mut previous = &[][..];
-    for family in &rows {
-        let (chunk, tail) = rest.split_at_mut(family.len() * WIDTH);
-        jobs.push((previous, family, chunk));
-        // Four preceding rows determine all three incoming delay stages.
-        previous = &family[family.len() - 4..];
+    let mut jobs = Vec::with_capacity(instance.families.len().div_ceil(GROUP));
+    for (i, group) in instance.families.chunks(GROUP).enumerate() {
+        let len: usize = group.iter().map(|&index| families[index].rows()).sum();
+        let (chunk, tail) = rest.split_at_mut(len * WIDTH);
+        jobs.push((i * GROUP, group, chunk));
         rest = tail;
     }
-    jobs.into_par_iter().for_each(|(previous, family, chunk)| {
-        write_rows(family, chunk, previous);
-    });
-    let mid = instance.base() + rows.len() as u32;
-    let padding = RowD::blank(Kind::P, mid);
-    let prefix = (rest.len() / WIDTH).min(4);
-    write_rows(&vec![padding; prefix], rest, previous);
-    // After four padding rows there are no remaining operands or delays.
-    for row in rest[prefix * WIDTH..].as_chunks_mut::<WIDTH>().0 {
-        row[MID] = F::from_u32(mid);
-        for k in 0..4 {
-            for limb in 0..2 {
-                row[cc(k, 1, limb, 1)] = F::ONE;
-            }
+    // Reconstruct just the preceding family at each boundary. Its last four
+    // rows determine all incoming delay stages, including on the padding.
+    let generate = |start: usize, group: &[usize], dst: &mut [F]| {
+        let first = start.saturating_sub(1);
+        let mut g = Gen {
+            rows: Vec::with_capacity(dst.len() / WIDTH + 53),
+            mid: instance.base() + first as u32,
+        };
+        if first < start {
+            g.push_family(&families[instance.families[first]]);
         }
+        let split = g.rows.len();
+        for &index in group {
+            g.push_family(&families[index]);
+        }
+        if group.is_empty() {
+            g.rows
+                .resize(split + dst.len() / WIDTH, RowD::blank(Kind::P, g.mid));
+        }
+        let (past, rows) = g.rows.split_at(split);
+        write_rows(rows, dst, &past[split.saturating_sub(4)..]);
+    };
+    jobs.into_par_iter()
+        .for_each(|(start, group, dst)| generate(start, group, dst));
+    let mid = instance.base() + instance.families.len() as u32;
+    let prefix = (rest.len() / WIDTH).min(4);
+    if prefix != 0 {
+        generate(instance.families.len(), &[], &mut rest[..prefix * WIDTH]);
     }
+    // After four padding rows there are no remaining operands or delays.
+    rest[prefix * WIDTH..]
+        .as_chunks_mut::<WIDTH>()
+        .0
+        .par_iter_mut()
+        .with_min_len(128)
+        .for_each(|row| {
+            row[MID] = F::from_u32(mid);
+            for k in 0..4 {
+                for limb in 0..2 {
+                    row[cc(k, 1, limb, 1)] = F::ONE;
+                }
+            }
+        });
     RowMajorMatrix::new(values, WIDTH)
+}
+
+#[cfg(test)]
+#[test]
+fn parallel_groups_match_one_continuous_trace() {
+    let b = Block {
+        bytes: std::array::from_fn(|i| (3 * i) as u8),
+        packing: Packing::Aligned,
+        out: true,
+    };
+    let first = Block { out: false, ..b };
+    let families = [
+        Family::One(b),
+        Family::Two(first, b),
+        Family::Shared(first, b, b),
+    ]
+    .repeat(67);
+    let plan = crate::pack(&families, &[4096, 4096, 512]).unwrap();
+    for instance in &plan.instances {
+        let mut g = Gen {
+            rows: Vec::new(),
+            mid: instance.base(),
+        };
+        for &index in instance.families() {
+            g.push_family(&families[index]);
+        }
+        g.rows.resize(instance.height, RowD::blank(Kind::P, g.mid));
+        let mut expected = F::zero_vec(instance.height * WIDTH);
+        write_rows(&g.rows, &mut expected, &[]);
+        let actual = fill(instance, &families);
+        assert_eq!(actual.values, expected);
+    }
 }

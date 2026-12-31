@@ -679,6 +679,8 @@ dependencies = [
  "p3-field",
  "p3-lookup",
  "p3-matrix",
+ "postcard",
+ "rayon",
  "serde_json",
  "sha2 0.11.3",
  "tree-air",

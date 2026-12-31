@@ -266,6 +266,24 @@ For a release using the unextended calculator, select **equal heights** and chec
 
 **D** Require at least 100 bits in the applicable proven-model calculation at the accepted shape. If a configuration cannot be priced on that basis, use a supported profile or the native envelope. Retain the application's authenticated-prior-tree and SHA-256 binding assumptions separately. A calculator output is conditional on its underlying model and implementation.
 
+#### Integration and release checks
+
+The security calculation applies to a circuit revision, its pinned dependencies and the set of proof profiles the verifier accepts. One reviewed report can cover multiple integrations of that configuration.
+
+1. **Circuit release.** Run the [revision-1 budget test](../crates/verifier/src/setup.rs) from the workspace root. Check that the calculator inputs in §5.2 still match the implemented AIRs and lookups. Record the circuit commit, dependency lock, covered profiles, test output and review decision with the release.
+2. **Integrator.** Before first deployment and on upgrades, confirm that the build and every profile your application accepts are covered by the reviewed report. You can reuse the report for the same configuration or a subset of its profiles. If you maintain a modified configuration, obtain a calculation and review covering the changes before enabling it.
+3. **Runtime.** Supply the authenticated statement and permitted rate to the verifier for each proof. The verifier checks the proof against the selected profile. Neither verification nor C startup runs the calculator. Changes in leaf count, workload or machine require no new calculation while the accepted profiles remain covered.
+
+To reproduce the release check, run
+
+```sh
+cargo test --locked -p verifier --lib setup::tests::admitted_shapes_meet_budget -- --exact --nocapture
+```
+
+Confirm that the named test ran and passed. It checks all 168 equal-height combinations of rates 1/2, 1/4 and 1/8, common log heights 9 through 22 and one through four Hash instances. The C interface uses the 56 quarter-rate combinations. The test asserts at least 100 proven-model bits for each combination and prints the minimum. With Plonky3 pinned at `0d803737`, the observed minimum was 105.07 bits. The [workspace CI](../.github/workflows/ci.yml) also runs this test.
+
+Recheck the model inputs and rerun the calculation when changing the AIR or lookup layout, field, commitment or transcript, proof parameters, allowed heights or proof-system dependencies. The test contains explicit model inputs, so changing the implementation can require updating the test. **Unequal heights remain outside this report.** Enabling `mixed-height` or rerunning the equal-height test cannot qualify them for deployment. They require the separate review described above.
+
 ### 5.4 Transcript
 
 **D** Fix the input to the serializing challenger before constructing the batch transcript. For this specification use ASCII `aggregator_rsmt_v1/consistency/air-v2`, one zero byte, then big-endian u32 fields in this order. A different protocol or dependency encoding requires a new profile and vectors.
@@ -776,6 +794,8 @@ Recreate the transcript prefix in section 5.4. Use the typed batch verifier with
 Pack actual families in the assigned bins. An implementation can start by taking families in stream order and using the first bin with space. For each L allocate the value family as mido and the leaf family as midn. An O or O_L uses midn alone. For N allocate the new side first and then, if ob=1, use its id again on share or a fresh mido otherwise. S has no family. To make the search complete, solve the small integer allocation when a heuristic misses, or try another allowed shape. For optional sharing, enumerate feasible X from the number of eligible joins down to zero as necessary. A sufficient condition for simple sequential packing is ΣHᵢ≥R+52(k−1), since every bin closed early has at most 52 unused rows. Renumber both Tree request ids after packing. A shared pair always stays together.
 
 **D** Given memory limits and a proof-byte cap, minimize 516ΣHᵢ+278T over feasible shapes, breaking ties in favor of fewer instances. A further Hash instance adds 4q·516+20·1,022 field bytes, or 206,200 at q=90, plus any changes to FRI and authentication. The verifier checks the limits. Optimality is a prover concern. Multiple instances in one batch share a transcript and memory for all committed matrices. Their advantage comes from reducing the sum of heights.
+
+**D** The [local measurement implementation](../crates/prover/src/mixed.rs) fixes T at the smallest allowed height, keeps sharing enabled and tries whole-family first fit in this cost order. The caller can cap k at 1, 2, 3 or 4. The measurement uses transcript tag 255 in the revision field of §5.4 and binds each actual log height in batch order. It constructs uncached setup data, checks the degree vector and verifies the batch locally. It returns timings and a serialized body length only. Revision 2 remains reserved pending the review in §5.3. See [measurements](measurements.md#unequal-height-benchmarks).
 
 **D** The maximum mixed shape has 2^26 Hash rows at rates through 1/8, or 2^25 at 1/16. Even genesis requires 88L−35 rows. The resulting necessary limits are 762,601 or 381,300 inserted leaves respectively, before indivisible-family losses. The decoder's count bound alone does not ensure the chosen shape fits. Use the native envelope if no admitted shape fits.
 

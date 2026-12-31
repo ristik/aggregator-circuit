@@ -4,12 +4,17 @@ edition.workspace = true
 version.workspace = true
 publish.workspace = true
 
+[features]
+mixed-height = ["verifier/mixed-height", "dep:postcard"]
+
 [dependencies]
 native.workspace = true
 hash-air.workspace = true
 tree-air.workspace = true
 verifier.workspace = true
 p3-batch-stark = { workspace = true, features = ["parallel"] }
+postcard = { workspace = true, optional = true }
+rayon.workspace = true
 sha2.workspace = true
 hex.workspace = true
 serde_json.workspace = true

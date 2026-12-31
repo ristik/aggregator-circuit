@@ -91,6 +91,23 @@ fn first_transition() {
     verify(&proof.bytes, statement, Rate::Quarter).unwrap();
 }
 
+#[cfg(feature = "mixed-height")]
+#[test]
+fn unequal_height_batches() {
+    let (env, statement) = genesis(37);
+    for (rate, limit, heights) in [
+        (Rate::Half, 1, vec![4096]),
+        (Rate::Quarter, 4, vec![2048, 1024, 512]),
+        (Rate::Eighth, 2, vec![4096]),
+    ] {
+        let m = prover::mixed::measure(&env, statement, rate, limit).unwrap();
+        assert_eq!(m.tree_height, 512);
+        assert_eq!(m.hash_heights, heights);
+        assert_eq!(m.cells(), 278 * 512 + 516 * heights.iter().sum::<usize>());
+        assert!(m.body_bytes > 0);
+    }
+}
+
 #[test]
 fn empty_rounds_preserve_root_presence() {
     let env = Envelope {
@@ -105,6 +122,11 @@ fn empty_rounds_preserve_root_presence() {
             n: 0,
         };
         let out = prove(&env, s, Rate::Quarter, None).unwrap();
+        #[cfg(feature = "mixed-height")]
+        {
+            let m = prover::mixed::measure(&env, s, Rate::Quarter, 4).unwrap();
+            assert_eq!((m.cells(), m.body_bytes), (0, 0));
+        }
         assert!(out.bytes.is_empty());
         assert!(out.verifying.is_zero());
         verify(&out.bytes, s, Rate::Quarter).unwrap();
@@ -238,4 +260,6 @@ fn revision_one_wire_vector() {
     };
     assert!(envelope.verify(statement));
     verify(&bytes, statement, Rate::Quarter).unwrap();
+    let regenerated = prove(&envelope, statement, Rate::Quarter, None).unwrap();
+    assert!(regenerated.bytes == bytes, "revision-1 proof bytes changed");
 }

@@ -29,6 +29,8 @@ type Challenger = SerializingChallenger32<F, HashChallenger<u8, Sha256, 32>>;
 pub type Config = StarkConfig<Pcs, EF, Challenger>;
 
 pub(crate) const REVISION: u8 = 1;
+#[cfg(feature = "mixed-height")]
+const MEASUREMENT_TAG: u8 = 0xff;
 const FINAL: usize = 8;
 const ARITY: usize = 3;
 const QUERY_GRIND: usize = 16;
@@ -145,7 +147,7 @@ pub struct Setup {
     pub data: ProverData<Config>,
 }
 
-fn prefix(shape: Shape, airs: &[AirKind]) -> Result<Vec<u8>, Error> {
+fn prefix(revision: u8, rate: Rate, logs: &[usize], airs: &[AirKind]) -> Result<Vec<u8>, Error> {
     let mut bytes = b"aggregator_rsmt_v1/consistency/air-v2\0".to_vec();
     let mut push = |fields: &[usize]| {
         for &value in fields {
@@ -153,11 +155,11 @@ fn prefix(shape: Shape, airs: &[AirKind]) -> Result<Vec<u8>, Error> {
         }
     };
     push(&[
-        REVISION as usize,
+        revision as usize,
         F::ORDER_U32 as usize,
         5,
-        shape.rate as usize,
-        shape.rate.queries(),
+        rate as usize,
+        rate.queries(),
         QUERY_GRIND,
         BATCH_GRIND,
         ARITY,
@@ -173,7 +175,7 @@ fn prefix(shape: Shape, airs: &[AirKind]) -> Result<Vec<u8>, Error> {
         };
         push(&[
             kind,
-            shape.log_height,
+            logs[i],
             air.width(),
             air.preprocessed_width(),
             air.num_public_values(),
@@ -238,15 +240,45 @@ impl Setup {
     }
 
     pub fn new(shape: Shape) -> Result<Self, Error> {
+        Self::build(
+            REVISION,
+            shape.rate,
+            &vec![shape.log_height; 1 + shape.hashes],
+        )
+    }
+
+    /// Local measurements only. The pinned calculator covers equal heights.
+    /// Use a separate transcript tag even when all the selected heights coincide.
+    /// Neither the revision-1 codec nor its setup cache takes this path.
+    #[cfg(feature = "mixed-height")]
+    pub fn for_measurement(rate: Rate, tree: usize, hashes: &[usize]) -> Result<Self, Error> {
+        if !(1..=4).contains(&hashes.len())
+            || !tree.is_power_of_two()
+            || !(512..=1 << 22).contains(&tree)
+            || hashes.windows(2).any(|p| p[0] < p[1])
+            || hashes
+                .iter()
+                .any(|h| !h.is_power_of_two() || !(512..=1 << 24).contains(h))
+        {
+            return Err(Error::Profile);
+        }
+        let logs = std::iter::once(&tree)
+            .chain(hashes)
+            .map(|h| h.ilog2() as usize)
+            .collect::<Vec<_>>();
+        Self::build(MEASUREMENT_TAG, rate, &logs)
+    }
+
+    fn build(revision: u8, rate: Rate, logs: &[usize]) -> Result<Self, Error> {
         let mut airs = vec![AirKind::Tree];
-        airs.extend(vec![AirKind::Hash; shape.hashes]);
-        let challenger = Challenger::from_hasher(prefix(shape, &airs)?, Sha256);
+        airs.resize(logs.len(), AirKind::Hash);
+        let challenger = Challenger::from_hasher(prefix(revision, rate, logs, &airs)?, Sha256);
         let mmcs = Mmcs::new(SerializingHasher::new(Sha256), Sha256Compress, 0);
         let fri = FriParameters {
-            log_blowup: shape.rate as usize,
+            log_blowup: rate as usize,
             log_final_poly_len: FINAL,
             max_log_arity: ARITY,
-            num_queries: shape.rate.queries(),
+            num_queries: rate.queries(),
             batch_proof_of_work_bits: BATCH_GRIND,
             commit_proof_of_work_bits: 0,
             query_proof_of_work_bits: QUERY_GRIND,
@@ -257,11 +289,10 @@ impl Setup {
             challenger,
         );
         let data =
-            ProverData::from_airs_and_degrees(&config, &airs, &vec![shape.log_height; airs.len()])
-                .map_err(|_| Error::Layout)?;
+            ProverData::from_airs_and_degrees(&config, &airs, logs).map_err(|_| Error::Layout)?;
+        let heights = logs.iter().map(|&log| 1 << log).collect::<Vec<_>>();
         let lookups = &data.common.lookups;
-        check_multiplicity_height_bound(lookups, &vec![shape.height(); airs.len()])
-            .map_err(|_| Error::Layout)?;
+        check_multiplicity_height_bound(lookups, &heights).map_err(|_| Error::Layout)?;
         for (i, (air, lookup)) in airs.iter().zip(lookups).enumerate() {
             let layout = AirLayout::from_air(air);
             let (base, ext) =
@@ -269,7 +300,7 @@ impl Setup {
             let degree = get_max_constraint_degree::<F, EF, _, _>(
                 air,
                 layout,
-                shape.height(),
+                heights[i],
                 lookup,
                 &LogUpGadget,
             );
@@ -281,7 +312,7 @@ impl Setup {
             let chunks = p3_batch_stark::symbolic::get_log_num_quotient_chunks::<F, EF, _, _>(
                 air,
                 layout,
-                shape.height(),
+                heights[i],
                 lookup,
                 0,
                 &LogUpGadget,
@@ -322,6 +353,21 @@ impl Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "mixed-height")]
+    #[test]
+    fn measurement_transcript_binds_each_height_and_uses_its_own_tag() {
+        let rate = Rate::Quarter;
+        let setup = Setup::for_measurement(rate, 512, &[2048, 1024]).unwrap();
+        let bytes = prefix(MEASUREMENT_TAG, rate, &[9, 11, 10], &setup.airs).unwrap();
+        let offset = b"aggregator_rsmt_v1/consistency/air-v2\0".len();
+        let word = |i: usize| {
+            let pos = offset + 4 * i;
+            u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap())
+        };
+        assert_eq!([word(0), word(12), word(20), word(28)], [0xff, 9, 11, 10]);
+        assert_ne!(word(0), u32::from(REVISION));
+    }
 
     #[test]
     fn cache_covers_each_shape_once() {
@@ -421,7 +467,10 @@ mod tests {
         let shape = Shape::new(Rate::Quarter, 9, 1).unwrap();
         let setup = Setup::new(shape).unwrap();
         let prefix_bytes = hex::decode(vector["prefix"].as_str().unwrap()).unwrap();
-        assert_eq!(prefix(shape, &setup.airs).unwrap(), prefix_bytes);
+        assert_eq!(
+            prefix(REVISION, shape.rate, &[9, 9], &setup.airs).unwrap(),
+            prefix_bytes
+        );
         let public: Vec<Vec<u32>> = serde_json::from_value(vector["public"].clone()).unwrap();
         let statement = Statement {
             old: None,
@@ -447,7 +496,7 @@ mod tests {
     fn layout_and_prefix() {
         let shape = Shape::new(Rate::Quarter, 9, 2).unwrap();
         let setup = Setup::new(shape).unwrap();
-        let bytes = prefix(shape, &setup.airs).unwrap();
+        let bytes = prefix(REVISION, shape.rate, &[9, 9, 9], &setup.airs).unwrap();
         let prefix = b"aggregator_rsmt_v1/consistency/air-v2\0";
         assert!(bytes.starts_with(prefix));
         let fields = bytes[prefix.len()..]

@@ -9,7 +9,7 @@ jobs:
       - run: rustup toolchain install
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
+      - run: cargo test --locked --workspace --features prover/mixed-height
       - run: cargo test --locked --release -p prover --lib mismatched_witnesses_are_refused
   c-interface:
     strategy:
