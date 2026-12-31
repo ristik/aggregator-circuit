@@ -275,8 +275,6 @@ fn mismatched_requests_fail_on_hash_bus() {
         }
         reject(&trace, &changed);
     }
-    // The value request matches the first block and its digest exactly.
-    // The unrequested continuation must still leave two unmatched pieces.
     let Family::One(value) = families[0] else {
         unreachable!()
     };
@@ -316,6 +314,8 @@ fn mismatched_requests_fail_on_hash_bus() {
     combined.values.as_chunks_mut::<20>().0[7] = request(1, 2, &Sha256::digest(first.bytes), false);
     reject(&trace, &combined);
 
+    // The value request matches the first block and its digest exactly.
+    // The unrequested continuation must still leave two unmatched pieces.
     let continued = [Family::Two(
         value,
         Block {
