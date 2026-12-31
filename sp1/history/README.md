@@ -13,6 +13,7 @@ The key in [program.hex](program.hex) belongs to the guest built by the [build s
 A native `cargo prove build` is for development only. It gives a different key on macOS and on Linux: the SP1 toolchain ships a standard library built separately for each host, and crates with build scripts also get host-dependent identifiers, which changes the order of functions and constants in the program.
 
 The build needs a Docker host that can run `linux/amd64` images. On an x86-64 Linux machine nothing else is needed. On Apple silicon it needs amd64 emulation, which we have not tried: the program used for the measurements below was built on an x86-64 Linux server and copied to the Mac.
+
 For a server build of the host, set `RUSTFLAGS="-Ctarget-cpu=native"` on the host build command only.
 
 ```sh
@@ -77,5 +78,8 @@ for case in control states missing genesis key; do
   RUST_LOG=info HISTORY_CASE="$case" "$test_bin" --ignored --exact tests::deferred_refusal --nocapture > "target/study/$case.log" 2>&1 || exit 1
 done
 grep 'control=verified' target/study/control.log || exit 1
-grep 'RecursionReduce.*task failed' target/study/states.log || exit 1
+grep 'task failed with fatal error: attempted to perform base field division' target/study/states.log || exit 1
+grep 'Controller: task failed: Fatal(Reduction task' target/study/states.log || exit 1
 ```
+
+In the additional trial, the successor verified with the six-change predecessor. With the twelve-change proof attached to the same request, the SDK logged a division by zero and a failed reduction task (`RecursionReduce`). The final `artifact not found` message alone does not identify the cause.

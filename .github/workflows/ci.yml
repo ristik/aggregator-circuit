@@ -43,6 +43,9 @@ jobs:
         run: |
           sp1/history/host/target/release/sp1-history key > target/study/program.hex
           cmp sp1/history/program.hex target/study/program.hex
+          cp sp1/history/program.vk target/study/program.vk
+          sp1/history/host/target/release/sp1-history write-key
+          cmp sp1/history/program.vk target/study/program.vk
       - id: checker
         if: always() && steps.host.outcome == 'success'
         run: cargo build --locked --release -p history
