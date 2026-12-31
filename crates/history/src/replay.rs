@@ -1,7 +1,7 @@
 use ciborium::value::Value;
 use history::{Chain, Digest, Entry, Genesis, Network, Shard, advance, certificate_root};
 #[path = "export.rs"]
-mod export;
+pub mod export;
 use export::Block;
 use rsmt::{SparseMerkleTree, batch_insert_with_proof, encode_aggregator_envelope_v1, leaf_value};
 use std::{
@@ -18,7 +18,7 @@ pub enum Mode {
     Synthetic,
 }
 
-fn digest(s: &str) -> Result<Digest, String> {
+pub fn digest(s: &str) -> Result<Digest, String> {
     let mut bytes = [0; 32];
     hex::decode_to_slice(s, &mut bytes).map_err(|e| e.to_string())?;
     Ok(bytes)
@@ -50,8 +50,61 @@ fn bytes(value: &Value) -> Result<&[u8], String> {
         .ok_or_else(|| "invalid certificate bytes".into())
 }
 
+pub fn certificate(
+    data: &[u8],
+    identity: Option<(u16, u32)>,
+    initial: bool,
+    stub: Option<Digest>,
+) -> Result<(Entry, Value), String> {
+    let mut input = data;
+    let uc: Value = ciborium::from_reader(&mut input).map_err(|e| e.to_string())?;
+    if !input.is_empty() {
+        return Err("trailing certificate data".into());
+    }
+    let uc = tagged(&uc, 39001, 7)?;
+    let ir = tagged(&uc[1], 39002, 10)?;
+    if let Some((network, partition)) = identity {
+        let seal = tagged(&uc[6], 39005, 8)?;
+        let tree = tagged(&uc[5], 39004, 3)?;
+        if number(&seal[1])? != u64::from(network) {
+            return Err("wrong certificate network".into());
+        }
+        if number(&tree[1])? != u64::from(partition) {
+            return Err("wrong certificate partition".into());
+        }
+    }
+    let shard =
+        Shard::from_bytes(bytes(&tagged(&uc[4], 39003, 3)?[1])?).map_err(|_| "invalid shard")?;
+    let field = |v: &Value| {
+        let raw = if v.is_null() { None } else { Some(bytes(v)?) };
+        certificate_root(raw, initial).map_err(|_| "invalid certificate root".to_owned())
+    };
+    let previous = if ir[3].is_null()
+        && uc[5].is_null()
+        && uc[2].is_null()
+        && let Some(stored) = stub
+    {
+        stored
+    } else {
+        field(&ir[3])?
+    };
+    let root = field(&ir[4])?;
+    let round = number(&ir[1])?;
+    let time = number(&ir[6])?;
+    Ok((
+        Entry {
+            shard,
+            round,
+            previous,
+            root,
+            time,
+        },
+        uc[1].clone(),
+    ))
+}
+
 impl Block {
-    fn entry(
+    pub fn entry(
         &self,
         mode: Mode,
         initial: bool,
@@ -78,62 +131,27 @@ impl Block {
             return Err("synthetic data requires --synthetic".into());
         }
         let data = hex::decode(&self.certificate).map_err(|e| e.to_string())?;
-        let mut input = data.as_slice();
-        let uc: Value = ciborium::from_reader(&mut input).map_err(|e| e.to_string())?;
-        if !input.is_empty() {
-            return Err("trailing certificate data".into());
-        }
-        let uc = tagged(&uc, 39001, 7)?;
-        let ir = tagged(&uc[1], 39002, 10)?;
-        if let Some((network, partition)) = identity {
-            let seal = tagged(&uc[6], 39005, 8)?;
-            let tree = tagged(&uc[5], 39004, 3)?;
-            if number(&seal[1])? != u64::from(network) {
-                return Err("wrong certificate network".into());
-            }
-            if number(&tree[1])? != u64::from(partition) {
-                return Err("wrong certificate partition".into());
-            }
-        }
-        let shard = Shard::from_bytes(bytes(&tagged(&uc[4], 39003, 3)?[1])?)
-            .map_err(|_| "invalid shard")?;
-        let field = |v: &Value| {
-            let raw = if v.is_null() { None } else { Some(bytes(v)?) };
-            certificate_root(raw, initial).map_err(|_| "invalid certificate root".to_owned())
-        };
         let stored = hex::decode(&self.previous).map_err(|e| e.to_string())?;
         let stored =
             certificate_root(Some(&stored), initial).map_err(|_| "invalid stored previous root")?;
-        let previous =
-            if mode == Mode::Stub && ir[3].is_null() && uc[5].is_null() && uc[2].is_null() {
-                stored
-            } else {
-                field(&ir[3])?
-            };
-        let root = field(&ir[4])?;
+        let (entry, ir) = certificate(
+            &data,
+            identity,
+            initial,
+            (mode == Mode::Stub).then_some(stored),
+        )?;
         let recorded = hex::decode(&self.root).map_err(|e| e.to_string())?;
-        let round = number(&ir[1])?;
-        let time = number(&ir[6])?;
-        if round != self.index
-            || time != self.time
-            || previous != stored
-            || root
+        if entry.round != self.index
+            || entry.time != self.time
+            || entry.previous != stored
+            || entry.root
                 != certificate_root(Some(&recorded), initial).map_err(|_| "invalid stored root")?
         {
             return Err(
                 "block disagrees with certificate round, previous root, root or time".into(),
             );
         }
-        Ok((
-            Entry {
-                shard,
-                round,
-                previous,
-                root,
-                time,
-            },
-            uc[1].clone(),
-        ))
+        Ok((entry, ir))
     }
 
     fn proof(&self, tree: &mut SparseMerkleTree) -> Result<Vec<u8>, String> {

@@ -61,6 +61,32 @@ The 104 public bytes are the program key as eight little-endian words, the 32-by
 
 A checkpoint starts with the ASCII bytes `SP1-HISTORY` and a single version byte `01`. The remainder uses bincode 1.3 with fixed-width integers. It stores the SP1 proof with public bytes, genesis inputs and ordered encoded shard states with their peaks. The host writes a temporary file in the destination directory, sets mode 0644, syncs it and renames it after verification. A checkpoint alone cannot verify a wallet’s certificate. That requires certificate authentication and the corresponding membership paths. The proof covers transitions and the list commitments. It gives no assurance of freshness, completeness of the export or common timing across shards.
 
+## Check a certificate
+
+The wallet’s SDK authenticates the certificate and checks the token, its proof and shard route separately. A checkpoint alone cannot verify a wallet’s certificate. Use the same verified checkpoint for the session. The path provider needs the export. The wallet needs only the certificate, the path and the verified public values.
+
+Build the history CLI with `cargo build --locked --release -p history`. The following example uses the standalone scheme and IR round 430. The provider runs the first command with the complete export for the checkpoint. For several shards, pass one export per shard and the certificate’s exact shard ID in hex, including its end marker.
+
+```sh
+history=target/release/history
+genesis=networks/regen13.json
+"$history" path "$genesis" 80 430 path.json rounds.jsonl
+```
+
+The wallet uses the independently pinned genesis digest and the network state printed by `verify`. The certificate file contains the raw CBOR bytes, such as the decoded hex from the export’s `certificate` field. The round is the input-record round, not the seal round.
+
+```sh
+host=sp1/history/host/target/release/sp1-history
+digest=33aad3c0dcb70ccc065be7e0a251adb32d64e66491a102588887b7d5fbcb3c08
+verified=$("$host" verify "$digest" checkpoint.bin) || exit 1
+network=$(printf '%s\n' "$verified" | sed -n 's/^network=//p')
+"$history" certificate certificate.cbor path.json "$digest" "$network"
+```
+
+The version-1 JSON path contains the genesis inputs, encoded shard state, network siblings and list witnesses. A changed round uses one entry. An unchanged round uses the adjacent entries, with the genesis root before the first change. The verifier checks the genesis digest, certificate network and partition, shard membership and the history paths. It prints `matched`, `unchanged interval` or `pending`. A newer IR is pending even if the root is unchanged. An invalid path or unmatched certificate is refused with a nonzero exit status.
+
+The history commits only changes. It cannot establish whether an earlier empty record preceded the first change. The wallet must validate the original certificate encoding and signatures. The `--synthetic` option on both history commands is for tests with a marked JSON record instead of raw CBOR.
+
 ## CPU trial
 
 The original trials used the offline genesis with zero identifiers. The following individual runs used an M5 Pro, eight Rayon threads and the [memory settings](../../benchmarks/sp1/README.md#cpu-memory-settings) with the thread count reduced to eight. A process-tree guard stopped runs at 12,000 MiB or 540 seconds. The export had 85,625 records and 12 one-leaf changes. The first checkpoint stopped after change six. The second started in a fresh process. The single proof and the two-step run produced the same network state.

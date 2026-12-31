@@ -55,6 +55,8 @@ The network tree commits to `H(3, chain state)` at each open prefix and `H(4, le
 
 ## What a verifier must compare
 
+See [Check a certificate](../../sp1/history/README.md#check-a-certificate) for the `history path` and `history certificate` commands and the network state printed by the checkpoint verifier.
+
 Authenticate the certificate, trust base, configuration, token proof and key route separately. Pin the program identity, genesis digest and one verified checkpoint for the session. Compare the complete shard set with genesis. Verify extension from the saved endpoint before accepting a newer checkpoint. An older checkpoint can be valid but stale. Compare the certificate's input record, including the shard and all four entry fields, with the appropriate chain and its path to the network state. The seal's round and time are separate.
 
 Check the shard first. Every certificate for that shard with an input-record round above the chain's last change round is `Pending`, regardless of its root or the paths supplied. For an idle shard this applies to every round above zero.
