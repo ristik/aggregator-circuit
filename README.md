@@ -6,4 +6,4 @@ Each round the aggregator inserts a batch of new leaves into its sparse Merkle t
 
 The circuit follows the production proof format exactly (`aggregator_rsmt_v1`, RSMT v6a) and uses SHA-256 throughout. An earlier prototype with a simplified format and the Poseidon2 hash is at [ristik/rsmt-air](https://github.com/ristik/rsmt-air).
 
-Status: design finished, implementation started. The design is in [docs/design.md](docs/design.md), an executable reference model in [model/](model/README.md).
+Status: the Rust workspace includes the native checker, Tree and Hash AIRs, revision-1 equal-height prover and verifier, and benchmark. See the [design](docs/design.md), [reference model](model/README.md) and [Mac and Ryzen measurements](docs/measurements.md).
