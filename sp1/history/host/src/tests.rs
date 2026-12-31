@@ -18,15 +18,45 @@ fn fixture() -> (Start, Vec<Frontier>, Vec<Change>) {
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(&output.stdout).unwrap();
     let path = file.path().to_str().unwrap();
-    let replay = replay::check(path, true);
+    let replay = replay::files(&[path.into()], replay::Mode::Synthetic, None, &[], true).unwrap();
     let g = shared::genesis(&replay.start);
     let chains: Vec<_> = g
         .shards()
         .iter()
         .map(|&s| Chain::new(&g, s).unwrap())
         .collect();
-    let changes = replay::changes(path, &replay);
-    (replay.start, save(&chains), changes)
+    (replay.start, save(&chains), replay.changes)
+}
+
+fn decreasing_time(first: &Change, second: &Change) -> Change {
+    use rsmt::{
+        SparseMerkleTree, batch_insert_with_proof, encode_aggregator_envelope_v1, leaf_value,
+    };
+    let mut tree = SparseMerkleTree::new();
+    let mut entry = Entry::decode(&second.0).unwrap();
+    entry.time = Entry::decode(&first.0).unwrap().time - 1;
+    let mut proof = Vec::new();
+    for (change, time) in [(first, entry.time + 1), (second, entry.time)] {
+        let batch = native::Envelope::decode(&change.1).unwrap().batch;
+        let derived: Vec<_> = batch
+            .iter()
+            .map(|(key, tx)| (*key, leaf_value(tx, time).to_vec()))
+            .collect();
+        let (_, witness) = batch_insert_with_proof(&mut tree, &derived).unwrap();
+        proof = encode_aggregator_envelope_v1(&batch, &witness);
+    }
+    entry.root = tree.root_hash().unwrap();
+    assert!(
+        native::Envelope::decode(&proof)
+            .unwrap()
+            .verify(native::Statement {
+                old: Some(entry.previous),
+                new: Some(entry.root),
+                tau: entry.time,
+                n: 1
+            })
+    );
+    (entry.encode().to_vec(), proof)
 }
 
 #[test]
@@ -36,8 +66,34 @@ fn guest_refusals() {
     let elf = elf(ELF);
     let pk = client.setup(elf.clone()).unwrap();
     let key = pk.verifying_key().hash_u32();
-    assert_eq!(key_bytes(key), PIN.trim());
     let (start, initial, changes) = fixture();
+    let g = shared::genesis(&start);
+    let accept = |saved: &[Frontier], steps: &[Change], recursive: bool| {
+        let mut chains = shared::restore(&g, saved);
+        for step in steps {
+            shared::apply(&mut chains, step);
+        }
+        let stdin = input(key, &start, saved, steps, recursive);
+        let (output, report) = client.execute(elf.clone(), stdin).run().unwrap();
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(output.as_slice(), shared::public(key, &g, &chains));
+        assert_eq!(
+            report
+                .invocation_tracker
+                .get("previous")
+                .copied()
+                .unwrap_or_default(),
+            u64::from(recursive)
+        );
+        save(&chains)
+    };
+    accept(&initial, &[], false);
+    accept(&initial, &changes, false);
+    let after_three = accept(&initial, &changes[..3], false);
+    assert_eq!(
+        accept(&after_three, &changes[3..4], true),
+        accept(&initial, &changes[..4], false)
+    );
     let reject = |label: &str, saved: &[Frontier], steps: &[Change], recursive: bool| {
         let stdin = input(key, &start, saved, steps, recursive);
         let (output, report) = client.execute(elf.clone(), stdin).run().unwrap();
@@ -102,7 +158,11 @@ fn guest_refusals() {
         let mut entry = Entry::decode(&bad[1].0).unwrap();
         match label {
             "time" => entry.time += 1,
-            "decreasing time" => entry.time = first.time - 1,
+            "decreasing time" => {
+                bad[1] = decreasing_time(&changes[0], &changes[1]);
+                reject(label, &initial, &bad, false);
+                continue;
+            }
             "round" => entry.round = first.round,
             "previous root" => entry.previous = [0; 32],
             "root" => entry.root[0] ^= 1,
@@ -124,17 +184,26 @@ fn guest_refusals() {
 #[test]
 #[ignore = "CPU trial with a real checkpoint and a second guest build"]
 fn deferred_refusal() {
+    sp1_sdk::utils::setup_logger();
     let scenario = env::var("HISTORY_CASE").unwrap();
     let client = ProverClient::builder().cpu().build();
     let pk = client.setup(elf(ELF)).unwrap();
     let vk = pk.verifying_key();
     let key = vk.hash_u32();
     assert_eq!(key_bytes(key), PIN.trim());
-    let previous = read("target/study/cut.bin");
+    let previous = read("target/study/cut.bin").unwrap();
     let g = shared::genesis(&previous.start);
-    verify(&client, vk, &previous, g.digest());
-    let replay = replay::check("target/study/full.jsonl", false);
-    let changes = replay::changes("target/study/full.jsonl", &replay);
+    verify(&client, vk, &previous, g.digest()).unwrap();
+    let replay = replay::files(
+        &["target/study/trial.jsonl".into()],
+        replay::Mode::Synthetic,
+        Some(previous.start.clone()),
+        &[],
+        true,
+    )
+    .unwrap();
+    let changes = replay.changes;
+    assert_eq!(changes.len(), 12);
     let mut start = previous.start.clone();
     if scenario == "genesis" {
         start.0 = 1;
@@ -142,7 +211,18 @@ fn deferred_refusal() {
     let mut stdin = input(key, &start, &previous.saved, &changes[6..7], true);
     match scenario.as_str() {
         "missing" => {}
-        "genesis" => attach(&mut stdin, &previous, vk),
+        "genesis" | "control" => attach(&mut stdin, &previous, vk),
+        "states" => {
+            let other = read("target/study/trial.bin").unwrap();
+            verify(&client, vk, &other, g.digest()).unwrap();
+            assert_eq!(State::decode(&other.saved[0].0).unwrap().count, 12);
+            assert_eq!(State::decode(&previous.saved[0].0).unwrap().count, 6);
+            assert_ne!(
+                other.proof.public_values.as_slice(),
+                previous.proof.public_values.as_slice()
+            );
+            attach(&mut stdin, &other, vk);
+        }
         "key" => {
             let other = client.setup(elf("target/study/other.elf")).unwrap();
             assert_ne!(other.verifying_key().hash_u32(), key);
@@ -157,7 +237,7 @@ fn deferred_refusal() {
             let checkpoint = Checkpoint {
                 proof,
                 start,
-                saved: previous.saved,
+                saved: previous.saved.clone(),
             };
             attach(&mut stdin, &checkpoint, other.verifying_key());
         }
@@ -165,6 +245,18 @@ fn deferred_refusal() {
     }
     println!("start=step");
     let result = client.prove(&pk, stdin).compressed().run();
+    if scenario == "control" {
+        let proof = result.unwrap();
+        client.verify(&proof, vk, None).unwrap();
+        let mut chains = shared::restore(&g, &previous.saved);
+        shared::apply(&mut chains, &changes[6]);
+        assert_eq!(
+            proof.public_values.as_slice(),
+            shared::public(key, &g, &chains)
+        );
+        println!("control=verified");
+        return;
+    }
     let error = result.expect_err("unexpected compressed proof");
     println!("refused={scenario} error={error}");
 }

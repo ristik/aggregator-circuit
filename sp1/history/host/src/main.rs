@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#[path = "../../../../crates/history/src/replay.rs"]
 mod replay;
 #[path = "../../shared.rs"]
 mod shared;
@@ -6,16 +7,19 @@ mod shared;
 mod tests;
 
 use bincode::Options;
-use history::{Chain, Digest, Entry, NetworkState};
+use history::{Chain, Digest, Entry, NetworkState, State};
 use shared::{Change, Frontier, Key, Start};
 use sp1_sdk::{
     SP1Proof, SP1VerifyingKey,
     blocking::{ProverClient, prelude::*},
 };
-use std::{env, fs, io::Write, path::Path, time::Instant};
+use std::{env, fs, io::Write, os::unix::fs::PermissionsExt, path::Path, time::Instant};
 
 const PIN: &str = include_str!("../../program.hex");
 const ELF: &str = "target/study/history.elf";
+const VK: &str = "sp1/history/program.vk";
+const HEADER: &[u8] = b"SP1-HISTORY\x01";
+type Result<T> = std::result::Result<T, String>;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Checkpoint {
@@ -33,46 +37,103 @@ fn verify<P: Prover>(
     vk: &SP1VerifyingKey,
     checkpoint: &Checkpoint,
     genesis: Digest,
-) -> NetworkState {
-    assert!(matches!(checkpoint.proof.proof, SP1Proof::Compressed(_)));
+) -> Result<NetworkState> {
+    if !matches!(checkpoint.proof.proof, SP1Proof::Compressed(_)) {
+        return Err("invalid proof".into());
+    }
+    let bytes = checkpoint.proof.public_values.as_slice();
+    if bytes.len() != 104 {
+        return Err("damaged public values".into());
+    }
+    if hex::encode(&bytes[..32]) != PIN.trim() {
+        return Err("wrong program".into());
+    }
+    if bytes[32..64] != genesis {
+        return Err("wrong genesis".into());
+    }
     let started = Instant::now();
-    client.verify(&checkpoint.proof, vk, None).unwrap();
+    client
+        .verify(&checkpoint.proof, vk, None)
+        .map_err(|_| "invalid proof")?;
     let seconds = started.elapsed().as_secs_f64();
-    let g = shared::genesis(&checkpoint.start);
-    assert_eq!(g.digest(), genesis, "wrong genesis");
-    let chains = shared::restore(&g, &checkpoint.saved);
+    let g = replay::genesis_for(&checkpoint.start).map_err(|_| "damaged genesis")?;
+    if g.digest() != genesis {
+        return Err("wrong genesis".into());
+    }
+    if checkpoint.saved.len() != g.shards().len() {
+        return Err("damaged shard list".into());
+    }
+    let mut chains = Vec::new();
+    for (shard, (bytes, peaks)) in g.shards().iter().zip(&checkpoint.saved) {
+        let state = State::decode(bytes).map_err(|_| "damaged shard state")?;
+        if state.shard != *shard {
+            return Err("wrong shard".into());
+        }
+        chains.push(Chain::resume(&g, state, peaks).map_err(|_| "damaged frontier")?);
+    }
     let public = shared::public(vk.hash_u32(), &g, &chains);
-    assert_eq!(
-        checkpoint.proof.public_values.as_slice(),
-        public,
-        "wrong public values"
-    );
-    let network = NetworkState::decode(&public[64..]).unwrap();
+    if bytes != public {
+        return Err("checkpoint state does not match public values".into());
+    }
+    let network = NetworkState::decode(&public[64..]).map_err(|_| "damaged network state")?;
     println!(
         "verify_s={seconds:.3} genesis={} network={}",
         hex::encode(genesis),
         hex::encode(network.encode())
     );
-    network
+    Ok(network)
 }
 
-fn read(path: &str) -> Checkpoint {
-    let bytes = fs::read(path).unwrap();
+fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     bincode::DefaultOptions::new()
         .with_fixint_encoding()
         .with_limit(bytes.len() as u64)
         .reject_trailing_bytes()
-        .deserialize(&bytes)
-        .unwrap()
+        .deserialize(bytes)
+        .map_err(|_| "damaged file".into())
 }
 
-fn write(path: &str, checkpoint: &Checkpoint) {
-    let dir = Path::new(path).parent().unwrap();
-    let mut tmp = tempfile::NamedTempFile::new_in(dir).unwrap();
-    bincode::serialize_into(&mut tmp, checkpoint).unwrap();
-    tmp.flush().unwrap();
-    tmp.as_file().sync_all().unwrap();
-    tmp.persist(path).unwrap();
+fn read(path: &str) -> Result<Checkpoint> {
+    let bytes = fs::read(path).map_err(|e| format!("checkpoint: {e}"))?;
+    decode(
+        bytes
+            .strip_prefix(HEADER)
+            .ok_or("unsupported checkpoint format")?,
+    )
+}
+
+fn pinned(vk: &SP1VerifyingKey) -> Result<()> {
+    if key_bytes(vk.hash_u32()) != PIN.trim() {
+        return Err("wrong program".into());
+    }
+    Ok(())
+}
+
+fn verifying_key() -> Result<SP1VerifyingKey> {
+    let bytes = fs::read(VK).map_err(|e| format!("verifying key: {e}"))?;
+    let vk = decode(&bytes)?;
+    pinned(&vk)?;
+    Ok(vk)
+}
+
+fn output(path: &str) -> Result<tempfile::NamedTempFile> {
+    let dir = Path::new(path).parent().ok_or("invalid checkpoint path")?;
+    if Path::new(path).is_dir() {
+        return Err("checkpoint path is a directory".into());
+    }
+    tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("checkpoint output: {e}"))
+}
+
+fn write(mut tmp: tempfile::NamedTempFile, path: &str, checkpoint: &Checkpoint) -> Result<()> {
+    tmp.write_all(HEADER).map_err(|e| e.to_string())?;
+    bincode::serialize_into(&mut tmp, checkpoint).map_err(|e| e.to_string())?;
+    tmp.flush().map_err(|e| e.to_string())?;
+    tmp.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o644))
+        .map_err(|e| e.to_string())?;
+    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    tmp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn input(
@@ -107,18 +168,18 @@ fn save(chains: &[Chain]) -> Vec<Frontier> {
         .collect()
 }
 
-fn prove(path: &str, synthetic: bool, previous: Option<&str>, output: &str, execute: bool) {
-    let replay = replay::check(path, synthetic);
+fn prove(replay: replay::Report, previous: Option<&str>, destination: Option<&str>) -> Result<()> {
+    let tmp = destination.map(output).transpose()?;
     let g = shared::genesis(&replay.start);
-    let elf = Elf::Dynamic(fs::read(ELF).unwrap().into());
+    let elf = Elf::Dynamic(fs::read(ELF).map_err(|e| format!("guest: {e}"))?.into());
     let client = ProverClient::builder().cpu().build();
-    let pk = client.setup(elf.clone()).unwrap();
+    let pk = client.setup(elf.clone()).map_err(|e| e.to_string())?;
     let vk = pk.verifying_key();
     let key = vk.hash_u32();
-    assert_eq!(key_bytes(key), PIN.trim(), "wrong program key");
-    let previous = previous.map(read);
+    pinned(vk)?;
+    let previous = previous.map(read).transpose()?;
     let mut chains = if let Some(checkpoint) = &previous {
-        verify(&client, vk, checkpoint, g.digest());
+        verify(&client, vk, checkpoint, g.digest())?;
         shared::restore(&g, &checkpoint.saved)
     } else {
         g.shards()
@@ -127,7 +188,7 @@ fn prove(path: &str, synthetic: bool, previous: Option<&str>, output: &str, exec
             .collect()
     };
     let saved = save(&chains);
-    let mut changes = replay::changes(path, &replay);
+    let mut changes = replay.changes;
     // Each shard may have a different cut. The saved state must be the exact
     // prefix of that shard's replay, including the list digest and counters.
     let mut prefix: Vec<_> = g
@@ -145,8 +206,12 @@ fn prove(path: &str, synthetic: bool, previous: Option<&str>, output: &str, exec
             true
         }
     });
-    assert_eq!(save(&prefix), saved, "previous checkpoint is not a prefix");
-    assert!(previous.is_none() || !changes.is_empty(), "no progress");
+    if save(&prefix) != saved {
+        return Err("previous checkpoint is not a prefix".into());
+    }
+    if previous.is_some() && changes.is_empty() {
+        return Err("no progress".into());
+    }
     let mut stdin = input(key, &replay.start, &saved, &changes, previous.is_some());
     if let Some(checkpoint) = &previous {
         let expected = shared::public(key, &g, &chains);
@@ -159,16 +224,28 @@ fn prove(path: &str, synthetic: bool, previous: Option<&str>, output: &str, exec
     for change in &changes {
         shared::apply(&mut chains, change);
     }
-    let expected = shared::encode(key, g.digest(), replay.network);
-    assert_eq!(shared::public(key, &g, &chains), expected);
+    let expected = shared::encode(
+        key,
+        g.digest(),
+        replay.network.ok_or("incomplete shard scheme")?,
+    );
+    if !chains
+        .iter()
+        .map(Chain::state)
+        .eq(replay.states.iter().copied())
+        || shared::public(key, &g, &chains) != expected
+    {
+        return Err("replay mismatch".into());
+    }
     let start = Instant::now();
     let (result, report) = client
         .execute(elf, stdin.clone())
         .deferred_proof_verification(true)
         .run()
-        .unwrap();
-    assert_eq!(report.exit_code, 0);
-    assert_eq!(result.as_slice(), expected);
+        .map_err(|e| format!("execution: {e}"))?;
+    if report.exit_code != 0 || result.as_slice() != expected {
+        return Err("guest rejected the span or returned wrong public values".into());
+    }
     assert_eq!(
         report
             .invocation_tracker
@@ -189,12 +266,16 @@ fn prove(path: &str, synthetic: bool, previous: Option<&str>, output: &str, exec
             .unwrap_or_default(),
         start.elapsed().as_secs_f64()
     );
-    if execute {
-        return;
-    }
+    let (Some(tmp), Some(path)) = (tmp, destination) else {
+        return Ok(());
+    };
     println!("start=step");
     let start = Instant::now();
-    let proof = client.prove(&pk, stdin).compressed().run().unwrap();
+    let proof = client
+        .prove(&pk, stdin)
+        .compressed()
+        .run()
+        .map_err(|e| format!("proving: {e}"))?;
     let seconds = start.elapsed().as_secs_f64();
     let SP1Proof::Compressed(body) = &proof.proof else {
         unreachable!()
@@ -209,63 +290,93 @@ fn prove(path: &str, synthetic: bool, previous: Option<&str>, output: &str, exec
         start: replay.start,
         saved: save(&chains),
     };
-    verify(&client, vk, &checkpoint, g.digest());
-    write(output, &checkpoint);
+    verify(&client, vk, &checkpoint, g.digest())?;
+    write(tmp, path, &checkpoint)
 }
 
-fn main() {
+fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     let mode = args
         .next()
-        .expect("expected key, verify, check, execute or prove");
+        .ok_or("expected genesis, key, write-key, verify, check, execute or prove")?;
     let mut synthetic = false;
     let mut previous = None;
+    let mut start = None;
     let mut files = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--synthetic" => synthetic = true,
-            "--previous" => previous = Some(args.next().expect("missing checkpoint")),
+            "--genesis" => {
+                start = Some(replay::read_start(
+                    &args.next().ok_or("missing genesis file")?,
+                )?)
+            }
+            "--previous" => previous = Some(args.next().ok_or("missing checkpoint")?),
+            _ if arg.starts_with('-') => return Err(format!("unknown option {arg}")),
             _ => files.push(arg),
         }
     }
-    if mode == "prove" || mode == "execute" {
-        assert_eq!(files.len(), if mode == "prove" { 2 } else { 1 });
-        prove(
-            &files[0],
-            synthetic,
-            previous.as_deref(),
-            files.get(1).map_or("", String::as_str),
-            mode == "execute",
-        );
-        return;
+    if previous.is_some() && !matches!(mode.as_str(), "prove" | "execute") {
+        return Err("--previous requires prove or execute".into());
     }
-    assert!(previous.is_none());
-    let elf = Elf::Dynamic(fs::read(ELF).unwrap().into());
-    let client = ProverClient::builder().light().build();
-    let pk = client.setup(elf).unwrap();
-    let vk = pk.verifying_key();
-    let key = key_bytes(vk.hash_u32());
-    assert_eq!(key, PIN.trim(), "wrong program key");
     match (mode.as_str(), files.as_slice()) {
-        ("key", []) => println!("{key}"),
+        ("genesis", [file]) => {
+            println!("{}", hex::encode(replay::genesis_for(&replay::read_start(file)?)?.digest()));
+        }
+        ("key" | "write-key", []) => {
+            let elf = Elf::Dynamic(fs::read(ELF).map_err(|e| format!("guest: {e}"))?.into());
+            let client = ProverClient::builder().light().build();
+            let pk = client.setup(elf).map_err(|e| e.to_string())?;
+            let vk = pk.verifying_key();
+            pinned(vk)?;
+            if mode == "write-key" {
+                fs::write(VK, bincode::serialize(vk).map_err(|e| e.to_string())?)
+                    .map_err(|e| format!("verifying key: {e}"))?;
+            }
+            println!("{}", key_bytes(vk.hash_u32()));
+        }
         ("verify", [genesis, path]) => {
-            verify(
-                &client,
-                vk,
-                &read(path),
-                hex::decode(genesis).unwrap().try_into().unwrap(),
-            );
+            let digest: Digest = hex::decode(genesis).map_err(|_| "invalid genesis digest")?
+                .try_into().map_err(|_| "invalid genesis digest")?;
+            let checkpoint = read(path)?;
+            let vk = verifying_key()?;
+            let client = ProverClient::builder().light().build();
+            verify(&client, &vk, &checkpoint, digest)?;
         }
-        ("check", [export, path]) => {
-            let replay = replay::check(export, synthetic);
-            let genesis = shared::genesis(&replay.start).digest();
-            let checkpoint = read(path);
-            let network = verify(&client, vk, &checkpoint, genesis);
-            assert_eq!(network, replay.network, "checkpoint disagrees with replay");
-            println!("replay=matched");
+        ("execute" | "prove" | "check", _) => {
+            if !synthetic && start.is_none() {
+                return Err("certificate exports require --genesis FILE".into());
+            }
+            let destination = if mode == "execute" { None } else {
+                Some(files.pop().ok_or("missing checkpoint path")?)
+            };
+            if files.is_empty() || (synthetic && files.len() != 1) {
+                return Err("expected one synthetic file or one export per shard".into());
+            }
+            let source = if synthetic { replay::Mode::Synthetic } else { replay::Mode::Certificates };
+            let report = replay::files(&files, source, start, &[], mode != "check")?;
+            if mode == "check" {
+                let checkpoint = read(destination.as_deref().ok_or("missing checkpoint")?)?;
+                let g = replay::genesis_for(&report.start)?;
+                let vk = verifying_key()?;
+                let client = ProverClient::builder().light().build();
+                let network = verify(&client, &vk, &checkpoint, g.digest())?;
+                if Some(network) != report.network {
+                    return Err("checkpoint disagrees with replay".into());
+                }
+                println!("replay=matched");
+            } else {
+                prove(report, previous.as_deref(), destination.as_deref())?;
+            }
         }
-        _ => panic!(
-            "expected key, verify GENESIS CHECKPOINT, check EXPORT CHECKPOINT, execute EXPORT or prove EXPORT CHECKPOINT"
-        ),
+        _ => return Err("expected genesis FILE, key, write-key, verify DIGEST CHECKPOINT, check EXPORT... CHECKPOINT, execute EXPORT... or prove EXPORT... CHECKPOINT".into()),
+    }
+    Ok(())
+}
+
+fn main() {
+    if let Err(message) = run() {
+        eprintln!("{message}");
+        std::process::exit(1);
     }
 }

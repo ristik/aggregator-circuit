@@ -4087,8 +4087,10 @@ name = "sp1-history"
 version = "0.1.0"
 dependencies = [
  "bincode",
+ "ciborium",
  "hex",
  "history",
+ "native",
  "rsmt",
  "serde",
  "serde_json",
