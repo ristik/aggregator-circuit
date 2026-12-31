@@ -199,10 +199,10 @@ fn mismatched_requests_fail_on_hash_bus() {
     let requester = requests(&families, &plan.mids);
     let hash_lookups = Lookups::<F>::from_air::<EF, _>(&Table::Hash).unwrap();
     let request_lookups = Lookups::<F>::from_air::<EF, _>(&Table::Request).unwrap();
-    let check = |requests: &RowMajorMatrix<F>| {
+    let check = |hash: &RowMajorMatrix<F>, requests: &RowMajorMatrix<F>| {
         let inputs = [
             LookupDebugInstance {
-                main_trace: &trace,
+                main_trace: hash,
                 preprocessed_trace: &None,
                 public_values: &[F::ZERO],
                 periodic_columns: &[],
@@ -220,7 +220,15 @@ fn mismatched_requests_fail_on_hash_bus() {
         ];
         check_lookups(&inputs);
     };
-    check(&requester);
+    let reject = |hash: &RowMajorMatrix<F>, requests: &RowMajorMatrix<F>| {
+        let failure = std::panic::catch_unwind(|| check(hash, requests)).unwrap_err();
+        let message = failure.downcast_ref::<String>().unwrap();
+        assert!(
+            message.contains("Lookup mismatch") && message.contains(HASH),
+            "{message}"
+        );
+    };
+    check(&trace, &requester);
     for case in 0..8 {
         let mut changed = requester.clone();
         let rows = changed.values.as_chunks_mut::<20>().0;
@@ -233,16 +241,18 @@ fn mismatched_requests_fail_on_hash_bus() {
                     rows[3][i] = value;
                 }
             }
-            2 => rows[8][2] += F::from_u32(9),
+            2 => rows[8] = request(3, 9, &[48; 32], true),
             3 => rows[1][0] = F::ZERO,
             4 => {
                 let other = rows[7];
                 rows[2][3..].copy_from_slice(&other[3..]);
             }
             5 => {
-                rows[5][0] = F::ZERO;
-                rows[6][0] = F::ZERO;
-                rows[7][2] = F::TWO;
+                // Change a left-child byte in the shared prefix of the old side.
+                let mut old = [48; 98];
+                old[64..].fill(72);
+                old[34] ^= 1;
+                rows[15] = request(3, 8, &Sha256::digest(old), false);
             }
             6 => {
                 for row in &mut rows[13..16] {
@@ -256,11 +266,21 @@ fn mismatched_requests_fail_on_hash_bus() {
             }
             _ => unreachable!(),
         }
-        let failure = std::panic::catch_unwind(|| check(&changed)).unwrap_err();
-        let message = failure.downcast_ref::<String>().unwrap();
-        assert!(
-            message.contains("Lookup mismatch") && message.contains(HASH),
-            "{message}"
-        );
+        reject(&trace, &changed);
     }
+    // The value request matches the first block and its digest exactly.
+    // The unrequested continuation must still leave two unmatched pieces.
+    let Family::One(value) = families[0] else {
+        unreachable!()
+    };
+    let continued = [Family::Two(
+        value,
+        Block {
+            out: false,
+            ..value
+        },
+    )];
+    let plan = pack(&continued, &[512]).unwrap();
+    let trace = fill(&plan.instances[0], &continued);
+    reject(&trace, &requests(&families[..1], &plan.mids));
 }
