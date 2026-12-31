@@ -52,7 +52,7 @@ def certificate(round_number, previous, root, time):
 
     null = b"\xf6"
     ir = tag(39002, array(b"\1", tm.cbor_head(0, round_number), b"\0",
-                        raw(previous), raw(root), raw(b""), tm.cbor_head(0, time),
+                        null if previous is None else raw(previous), raw(root), raw(b""), tm.cbor_head(0, time),
                         null, b"\0", null))
     shard = tag(39003, array(b"\1", raw(b"\x80"), null))
     return tag(39001, array(b"\1", ir, null, null, shard, null, null)).hex()
@@ -60,8 +60,8 @@ def certificate(round_number, previous, root, time):
 
 def main():
     shard = b"\x80" + bytes(32)
-    genesis = hash_bytes(b"aggregator-history-v1\0", struct.pack(">HI", 3, 5),
-                         bytes(range(32)), u64(1), shard)
+    genesis = hash_bytes(b"aggregator-history-v2\0", struct.pack(">HI", 3, 5),
+                         bytes(range(32)), u64(1), shard, u64(0), u64(0), bytes(32))
     nodes, entries, blocks = [], [], []
     old = {}
     root = bytes(32)
@@ -77,11 +77,11 @@ def main():
         data = shard + u64(round_number) + previous + root + u64(time)
         nodes.append(hash_bytes(b"\0", data))
         digest, paths, peaks = history(nodes)
-        state = shard + u64(i+1) + u64(round_number) + root + u64(len(old)) + digest
+        state = shard + u64(i+1) + u64(round_number) + u64(time) + root + u64(len(old)) + digest
         entries.append(dict(entry=data.hex(), state=state.hex(), paths=paths,
                             peaks=[p.hex() for p in peaks]))
         block = dict(position=len(blocks), index=round_number, previous=previous.hex(),
-                     root=root.hex(), time=time, certificate=certificate(round_number, previous, root, time),
+                     root=root.hex(), time=time, certificate=certificate(round_number, previous if i else None, root, time),
                      leaves=[[k.hex(),v.hex()] for k,v in new.items()])
         blocks.append(block)
         if i == 0:
@@ -99,7 +99,7 @@ def main():
             digest = history([hash_bytes(b"\0", data)])[0]
             state = prefix + bytes.fromhex(entries[0]["state"])[33:-32] + digest
         else:
-            state = prefix + bytes(56) + empty
+            state = prefix + bytes(64) + empty
         states.append(state)
     leaves = [hash_bytes(b"\3", state) for state in states]
     left = hash_bytes(b"\4", *leaves[:2])
