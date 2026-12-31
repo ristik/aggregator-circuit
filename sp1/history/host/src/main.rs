@@ -305,16 +305,21 @@ fn run() -> Result<()> {
     let mut files = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--synthetic" => synthetic = true,
-            "--genesis" => {
+            "--synthetic" if !synthetic => synthetic = true,
+            "--genesis" if start.is_none() => {
                 start = Some(replay::read_start(
                     &args.next().ok_or("missing genesis file")?,
                 )?)
             }
-            "--previous" => previous = Some(args.next().ok_or("missing checkpoint")?),
+            "--previous" if previous.is_none() => {
+                previous = Some(args.next().ok_or("missing checkpoint")?)
+            }
             _ if arg.starts_with('-') => return Err(format!("unknown option {arg}")),
             _ => files.push(arg),
         }
+    }
+    if (synthetic || start.is_some()) && !matches!(mode.as_str(), "prove" | "execute" | "check") {
+        return Err("--genesis and --synthetic require prove, execute or check".into());
     }
     if previous.is_some() && !matches!(mode.as_str(), "prove" | "execute") {
         return Err("--previous requires prove or execute".into());

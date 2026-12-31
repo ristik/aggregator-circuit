@@ -10,6 +10,7 @@ fn main() -> Result<(), String> {
     let mut mode = Mode::Certificates;
     let mut start = None;
     let mut shards = scheme(1)?;
+    let mut explicit_scheme = false;
     let mut paths = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -24,10 +25,13 @@ fn main() -> Result<(), String> {
                 );
                 return Ok(());
             }
-            "--stub" => mode = Mode::Stub,
-            "--synthetic" => mode = Mode::Synthetic,
-            "--genesis" => start = Some(read_start(&args.next().ok_or("missing genesis file")?)?),
-            "--scheme" => {
+            "--stub" if mode == Mode::Certificates => mode = Mode::Stub,
+            "--synthetic" if mode == Mode::Certificates => mode = Mode::Synthetic,
+            "--genesis" if start.is_none() => {
+                start = Some(read_start(&args.next().ok_or("missing genesis file")?)?)
+            }
+            "--scheme" if !explicit_scheme => {
+                explicit_scheme = true;
                 shards = args
                     .next()
                     .ok_or("missing shard scheme")?
@@ -41,6 +45,9 @@ fn main() -> Result<(), String> {
             _ if arg.starts_with('-') => return Err(format!("unknown option {arg}")),
             _ => paths.push(arg),
         }
+    }
+    if explicit_scheme && (start.is_some() || mode == Mode::Synthetic) {
+        return Err("--scheme conflicts with --genesis or --synthetic".into());
     }
     if paths.is_empty() || (paths.len() > 1 && (mode != Mode::Certificates || start.is_none())) {
         return Err(

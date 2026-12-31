@@ -74,8 +74,8 @@ head -n 6 target/study/trial.jsonl > target/study/cut.jsonl
 "$host" prove --synthetic target/study/trial.jsonl target/study/trial.bin
 sh sp1/history/build.sh other.elf -Copt-level=2
 for case in control states missing genesis key; do
-  RUST_LOG=info HISTORY_CASE="$case" "$test_bin" --ignored --exact tests::deferred_refusal --nocapture > "target/study/$case.log" 2>&1
+  RUST_LOG=info HISTORY_CASE="$case" "$test_bin" --ignored --exact tests::deferred_refusal --nocapture > "target/study/$case.log" 2>&1 || exit 1
 done
-grep 'control=verified' target/study/control.log
-grep 'RecursionReduce' target/study/states.log
+grep 'control=verified' target/study/control.log || exit 1
+grep 'RecursionReduce.*task failed' target/study/states.log || exit 1
 ```
