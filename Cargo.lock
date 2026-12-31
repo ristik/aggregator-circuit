@@ -397,7 +397,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 [[package]]
 name = "rsmt-verify"
 version = "0.1.0"
-source = "git+https://github.com/ristik/rugregator?rev=bb0788f8da51731c6e0412e2cdfdbbec54ee6f4e#bb0788f8da51731c6e0412e2cdfdbbec54ee6f4e"
+source = "git+https://github.com/ristik/rugregator?rev=f262b215e1ed2d8290c0823b6b263ee704aa82ab#f262b215e1ed2d8290c0823b6b263ee704aa82ab"
 dependencies = [
  "sha2",
 ]

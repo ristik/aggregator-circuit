@@ -17,4 +17,4 @@ sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex = "0.4"
-rsmt-verify = { git = "https://github.com/ristik/rugregator", rev = "bb0788f8da51731c6e0412e2cdfdbbec54ee6f4e" }
+rsmt-verify = { git = "https://github.com/ristik/rugregator", rev = "f262b215e1ed2d8290c0823b6b263ee704aa82ab" }
