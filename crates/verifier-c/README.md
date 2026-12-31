@@ -1,5 +1,7 @@
 # Revision 1 C verifier
 
+Before deploying the archive, [confirm the release security report covers your integration](../../docs/design.md#integration-and-release-checks). The C interface accepts only the 56 quarter-rate, equal-height configurations. The release calculation covers them together. `rsmt_warm_v1()` prepares the verifier and runs known-answer checks. It does not calculate the security budget.
+
 Build the static archive from the workspace root with `sh crates/verifier-c/build.sh`. Link `target/c-api/libverifier_c.a` and include [rsmt.h](include/rsmt.h). The release profile uses unwinding and the target's default CPU baseline. The [C and cgo checks](tests/run.sh) show the platform link flags.
 
 The build script remaps source, Cargo and output paths and checks the archive for home directory paths. On Linux, Go 1.27.4 rejects the `.llvmbc` and `.llvmcmd` sections that the precompiled Rust standard library supplies for link-time optimization. The script uses `objcopy` to remove those two sections from the link copy. Both callers link that copy. Keep the archive in its own directory because cgo searches the entire library directory.

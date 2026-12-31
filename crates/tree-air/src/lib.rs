@@ -17,15 +17,25 @@ pub fn public_values(statement: Statement) -> Result<[BabyBear; PUBLIC_WIDTH], E
 }
 
 pub fn matrix(trace: &Trace) -> RowMajorMatrix<BabyBear> {
-    RowMajorMatrix::new(
-        trace
-            .rows
-            .iter()
-            .flat_map(Row::cells)
-            .map(BabyBear::from_u32)
-            .collect(),
-        WIDTH,
-    )
+    padded_matrix(trace.rows.iter().cloned(), trace.rows.len())
+}
+
+/// Keep the root at the last row. Allocate the zero prefix in the destination
+/// so we only have to convert the original trace to field elements.
+pub fn padded_matrix(
+    rows: impl ExactSizeIterator<Item = Row<u32>>,
+    height: usize,
+) -> RowMajorMatrix<BabyBear> {
+    assert!(height >= rows.len());
+    let mut values = BabyBear::zero_vec(height * WIDTH);
+    let offset = (height - rows.len()) * WIDTH;
+    let dest = values[offset..].as_chunks_mut::<WIDTH>().0;
+    for (dst, src) in dest.iter_mut().zip(rows) {
+        for (cell, value) in dst.iter_mut().zip(src.cells()) {
+            *cell = BabyBear::from_u32(value);
+        }
+    }
+    RowMajorMatrix::new(values, WIDTH)
 }
 
 impl<F> BaseAir<F> for TreeAir {

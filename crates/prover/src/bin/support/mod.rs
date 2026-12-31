@@ -1,11 +1,86 @@
+use native::{Envelope, Statement};
 use std::process::Command;
 use verifier::Rate;
 
-pub fn summary(output: &prover::Output, rate: Rate, leaves: usize, workload: &str) -> String {
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Equal,
+    #[cfg(feature = "mixed-height")]
+    Mixed(usize),
+}
+
+impl Mode {
+    pub fn parse(args: &mut Vec<String>) -> Result<Self, String> {
+        let Some(i) = args
+            .iter()
+            .position(|a| a == "--mixed" || a.starts_with("--mixed="))
+        else {
+            return Ok(Self::Equal);
+        };
+        let flag = args.remove(i);
+        #[cfg(not(feature = "mixed-height"))]
+        return Err(format!(
+            "{flag} requires a build with --features mixed-height"
+        ));
+        #[cfg(feature = "mixed-height")]
+        match flag.as_str() {
+            "--mixed" | "--mixed=4" => Ok(Self::Mixed(4)),
+            "--mixed=3" => Ok(Self::Mixed(3)),
+            "--mixed=2" => Ok(Self::Mixed(2)),
+            "--mixed=1" => Ok(Self::Mixed(1)),
+            _ => Err("expected --mixed or --mixed=1..4".into()),
+        }
+    }
+
+    fn flag(self) -> Option<String> {
+        match self {
+            Self::Equal => None,
+            #[cfg(feature = "mixed-height")]
+            Self::Mixed(n) => Some(format!("--mixed={n}")),
+        }
+    }
+}
+
+pub fn run_prover(
+    envelope: &Envelope,
+    statement: Statement,
+    rate: Rate,
+    mode: Mode,
+    workload: &str,
+) -> Result<String, String> {
+    let leaves = statement.n;
+    let output = match mode {
+        Mode::Equal => {
+            prover::prove(envelope, statement, rate, None).map_err(|e| format!("{e:?}"))?
+        }
+        #[cfg(feature = "mixed-height")]
+        Mode::Mixed(limit) => {
+            let m = prover::mixed::measure(envelope, statement, rate, limit)
+                .map_err(|e| format!("{e:?}"))?;
+            let heights = m
+                .hash_heights
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            return Ok(format!(
+                "mode=mixed-local rate=1/{} leaves={leaves} {workload} tree_height={} hash_heights=[{heights}] hashes={} cells={} check_rows_ms={:.3} fill_ms={:.3} prove_ms={:.3} self_verify_ms={:.3} body_bytes={}",
+                1 << (rate as u8),
+                m.tree_height,
+                m.hash_heights.len(),
+                m.cells(),
+                m.check_rows.as_secs_f64() * 1000.,
+                m.filling.as_secs_f64() * 1000.,
+                m.proving.as_secs_f64() * 1000.,
+                m.verifying.as_secs_f64() * 1000.,
+                m.body_bytes,
+            ));
+        }
+    };
     let (height, hashes, cells) = output.shape.map_or((0, 0, 0), |shape| {
         (shape.height(), shape.hashes(), shape.cells())
     });
-    format!(
+    Ok(format!(
         "rate=1/{} leaves={leaves} {workload} height={} hashes={} cells={} check_rows_ms={:.3} fill_ms={:.3} prove_ms={:.3} self_verify_ms={:.3} bytes={}",
         1 << (rate as u8),
         height,
@@ -16,7 +91,7 @@ pub fn summary(output: &prover::Output, rate: Rate, leaves: usize, workload: &st
         output.proving.as_secs_f64() * 1000.,
         output.verifying.as_secs_f64() * 1000.,
         output.bytes.len()
-    )
+    ))
 }
 
 pub fn parse_rate(value: &str) -> Result<Rate, String> {
@@ -38,7 +113,8 @@ fn proc_peak() -> Option<u64> {
         .checked_mul(1024)
 }
 
-pub fn measure(args: &[String]) -> Result<(), String> {
+pub fn measure(mut args: Vec<String>, mode: Mode) -> Result<(), String> {
+    args.extend(mode.flag());
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut time = Command::new("/usr/bin/time");
     if cfg!(target_os = "macos") {
@@ -46,7 +122,7 @@ pub fn measure(args: &[String]) -> Result<(), String> {
     } else {
         time.args(["-f", "%M"]);
     }
-    let output = match time.arg(&executable).args(args).output() {
+    let output = match time.arg(&executable).args(&args).output() {
         Ok(output) => output,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && cfg!(target_os = "macos") => {
             // Darwin reports ru_maxrss in bytes. Use the same child resource

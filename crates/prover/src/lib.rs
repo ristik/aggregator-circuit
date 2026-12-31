@@ -2,14 +2,17 @@
 
 #[cfg(test)]
 mod bus;
+#[cfg(feature = "mixed-height")]
+pub mod mixed;
 mod workload;
 pub use workload::workload;
 
 use hash_air::{Block, Family, Packing, Plan};
-use native::{Envelope, Message, Statement, Trace};
-use p3_batch_stark::{StarkInstance, prove_batch};
+use native::{Envelope, Message, Row, Statement};
+use p3_batch_stark::{BatchProof, StarkInstance, prove_batch};
+use rayon::prelude::*;
 use std::time::{Duration, Instant};
-use verifier::{Rate, Setup, Shape};
+use verifier::{Config, Rate, Setup, Shape};
 
 #[derive(Debug)]
 pub enum Error {
@@ -79,13 +82,89 @@ fn candidates(families: &[Family], tree_rows: usize, rate: Rate) -> Vec<Shape> {
     shapes
 }
 
-fn renumber(trace: &mut Trace, plan: &Plan) {
-    for row in &mut trace.rows {
+fn renumber<'a>(
+    rows: &'a [Row<u32>],
+    plan: &'a Plan,
+) -> impl ExactSizeIterator<Item = Row<u32>> + 'a {
+    rows.iter().cloned().map(|mut row| {
         for id in [&mut row.mido, &mut row.midn] {
             if *id != 0 {
                 *id = plan.mids[*id as usize - 1];
             }
         }
+        row
+    })
+}
+
+struct Witness {
+    rows: Vec<Row<u32>>,
+    families: Vec<Family>,
+}
+
+struct Batch {
+    proof: BatchProof<Config>,
+    filling: Duration,
+    proving: Duration,
+}
+
+impl Witness {
+    fn prepare(envelope: &Envelope, statement: Statement) -> Result<Option<Self>, Error> {
+        if statement.n == 0 {
+            return if envelope.verify(statement) {
+                Ok(None)
+            } else {
+                Err(Error::Native(native::Error::InvalidProof))
+            };
+        }
+        if envelope.ops.len() > 1 << 22 {
+            return Err(Error::NoShape);
+        }
+        let height = envelope.ops.len().max(1).next_power_of_two();
+        let tree = envelope
+            .trace(statement, height, true)
+            .map_err(Error::Native)?;
+        let families = tree
+            .families
+            .into_iter()
+            .map(|f| family(&f.message))
+            .collect();
+        Ok(Some(Self {
+            rows: tree.rows,
+            families,
+        }))
+    }
+
+    fn prove_batch(
+        &self,
+        setup: &Setup,
+        statement: Statement,
+        height: usize,
+        plan: &Plan,
+    ) -> Result<Batch, Error> {
+        let public = setup.public_values(statement).map_err(Error::Verifier)?;
+        let start = Instant::now();
+        let (tree, hashes) = rayon::join(
+            // Remap on the fly, preserving original IDs for a byte-cap retry.
+            || tree_air::padded_matrix(renumber(&self.rows, plan), height),
+            || {
+                plan.instances
+                    .par_iter()
+                    .map(|instance| hash_air::fill(instance, &self.families))
+                    .collect::<Vec<_>>()
+            },
+        );
+        let filling = start.elapsed();
+        // Indexed parallel collection keeps the same instance and public-base order.
+        let refs = std::iter::once(&tree).chain(&hashes).collect::<Vec<_>>();
+        let instances = StarkInstance::new_multiple(&setup.airs, &refs, &public);
+        let start = Instant::now();
+        let proof =
+            prove_batch(&setup.config, &instances, &setup.data).map_err(|_| Error::Proving)?;
+        Ok(Batch {
+            proof,
+            filling,
+            proving: start.elapsed(),
+        })
     }
 }
 
@@ -101,10 +180,7 @@ pub fn prove(
     cap: Option<usize>,
 ) -> Result<Output, Error> {
     let start = Instant::now();
-    if statement.n == 0 {
-        if !envelope.verify(statement) {
-            return Err(Error::Native(native::Error::InvalidProof));
-        }
+    let Some(witness) = Witness::prepare(envelope, statement)? else {
         return Ok(Output {
             bytes: vec![],
             shape: None,
@@ -113,25 +189,13 @@ pub fn prove(
             proving: Duration::ZERO,
             verifying: Duration::ZERO,
         });
-    }
-    if envelope.ops.len() > 1 << 22 {
-        return Err(Error::NoShape);
-    }
-    let height = envelope.ops.len().max(1).next_power_of_two();
-    let trace = envelope
-        .trace(statement, height, true)
-        .map_err(Error::Native)?;
-    let families = trace
-        .families
-        .iter()
-        .map(|f| family(&f.message))
-        .collect::<Vec<_>>();
+    };
     let mut check_rows = start.elapsed();
     let mut filling = Duration::ZERO;
     let mut proving = Duration::ZERO;
     let mut tried = [false; 4];
     let mut limited = false;
-    for shape in candidates(&families, height, rate) {
+    for shape in candidates(&witness.families, witness.rows.len(), rate) {
         let k = shape.hashes();
         if tried[k - 1] {
             continue;
@@ -141,37 +205,16 @@ pub fn prove(
             continue;
         }
         let start = Instant::now();
-        let Some(plan) = hash_air::pack(&families, &vec![shape.height(); k]) else {
+        let Some(plan) = hash_air::pack(&witness.families, &vec![shape.height(); k]) else {
             continue;
         };
         tried[k - 1] = true;
         let setup = Setup::cached(shape).map_err(Error::Verifier)?;
-        let public = setup.public_values(statement).map_err(Error::Verifier)?;
         check_rows += start.elapsed();
-        let start = Instant::now();
-        let mut tree = Trace {
-            rows: trace.rows.clone(),
-            families: Vec::new(),
-        };
-        renumber(&mut tree, &plan);
-        let padding = shape.height() - height;
-        tree.rows.resize(shape.height(), native::Row::default());
-        tree.rows.rotate_right(padding);
-        let mut matrices = vec![tree_air::matrix(&tree)];
-        drop(tree);
-        matrices.extend(
-            plan.instances
-                .iter()
-                .map(|instance| hash_air::fill(instance, &families)),
-        );
-        filling += start.elapsed();
-        let refs = matrices.iter().collect::<Vec<_>>();
-        let instances = StarkInstance::new_multiple(&setup.airs, &refs, &public);
-        let start = Instant::now();
-        let proof =
-            prove_batch(&setup.config, &instances, &setup.data).map_err(|_| Error::Proving)?;
-        proving += start.elapsed();
-        let bytes = verifier::encode(shape, statement, &proof).map_err(Error::Verifier)?;
+        let batch = witness.prove_batch(setup, statement, shape.height(), &plan)?;
+        filling += batch.filling;
+        proving += batch.proving;
+        let bytes = verifier::encode(shape, statement, &batch.proof).map_err(Error::Verifier)?;
         if cap.is_some_and(|max| bytes.len() > max) {
             limited = true;
             continue;

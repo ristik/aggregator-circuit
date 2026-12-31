@@ -1,4 +1,5 @@
 use super::*;
+use native::Trace;
 use p3_air::check_all_constraints;
 use p3_baby_bear::BabyBear;
 use p3_field::PrimeCharacteristicRing;
@@ -59,7 +60,7 @@ fn mismatched_witnesses_are_refused() {
         verify_claim(&matrices, truth),
         Err(verifier::Error::InvalidProof)
     );
-    renumber(&mut tree, &plan);
+    tree.rows = renumber(&tree.rows, &plan).collect();
     matrices[0] = tree_air::matrix(&tree);
     verify_claim(&matrices, truth).unwrap();
     let changed = |mut digest: native::Digest| {
@@ -105,7 +106,7 @@ fn real_tree_and_hash_requests() {
         .map(|f| family(&f.message))
         .collect::<Vec<_>>();
     let plan = hash_air::pack(&families, &[512, 512]).unwrap();
-    renumber(&mut tree, &plan);
+    tree.rows = renumber(&tree.rows, &plan).collect();
     let shape = Shape::new(Rate::Quarter, 9, 2).unwrap();
     let setup = Setup::new(shape).unwrap();
     let public = setup.public_values(statement).unwrap();

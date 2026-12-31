@@ -7,3 +7,7 @@ Each round the aggregator inserts a batch of new leaves into its sparse Merkle t
 The circuit follows the production proof format exactly (`aggregator_rsmt_v1`, RSMT v6a) and uses SHA-256 throughout. An earlier prototype with a simplified format and the Poseidon2 hash is at [ristik/rsmt-air](https://github.com/ristik/rsmt-air).
 
 Status: the Rust workspace includes the native checker, Tree and Hash AIRs, revision-1 equal-height prover and verifier, a [C interface](crates/verifier-c/README.md), and offline proving and benchmark tools. See the [design](docs/design.md), [reference model](model/README.md) and [Mac and Ryzen measurements](docs/measurements.md).
+
+Before deployment, [check the security report for your integration](docs/design.md#integration-and-release-checks). The circuit release can supply one calculation covering all supported revision-1 shapes. Integrators confirm that their build and accepted profiles match the reviewed release. No calculation runs per proof.
+
+For [local unequal-height benchmarks](docs/measurements.md#unequal-height-benchmarks), build the prover with `--features mixed-height` and pass `--mixed` to `bench` or `prove-file`. This mode proves and self-verifies in memory. The Rust and C verification interfaces still accept only revision 1. The pinned parameter calculation covers equal heights only.
