@@ -103,7 +103,7 @@ impl Builder {
     }
 }
 
-fn run(leaves: usize, old_millions: usize, rate: Rate) -> Result<(), String> {
+fn run(leaves: usize, old_millions: usize, rate: Rate) -> Result<String, String> {
     let (siblings, opened) = match (leaves, old_millions) {
         (250, 1) => (2600, 70),
         (250, 100) => (4260, 70),
@@ -130,7 +130,7 @@ fn run(leaves: usize, old_millions: usize, rate: Rate) -> Result<(), String> {
     let output =
         prover::prove(&builder.envelope, statement, rate, None).map_err(|e| format!("{e:?}"))?;
     let shape = output.shape.ok_or("empty proof")?;
-    println!(
+    Ok(format!(
         "rate=1/{} leaves={leaves} old_millions={old_millions} height={} hashes={} cells={} check_rows_ms={:.3} fill_ms={:.3} prove_ms={:.3} self_verify_ms={:.3} bytes={}",
         1 << (rate as u8),
         shape.height(),
@@ -141,8 +141,7 @@ fn run(leaves: usize, old_millions: usize, rate: Rate) -> Result<(), String> {
         output.proving.as_secs_f64() * 1000.,
         output.verifying.as_secs_f64() * 1000.,
         output.bytes.len()
-    );
-    Ok(())
+    ))
 }
 
 fn parse_rate(value: &str) -> Result<Rate, String> {
@@ -184,7 +183,7 @@ fn measure(leaves: usize, old: usize, rate: Rate) -> Result<(), String> {
             // Darwin reports ru_maxrss in bytes. Use the same child resource
             // counter through Python when the system time utility is absent.
             let status = Command::new("python3")
-                .args(["-c", "import resource, subprocess, sys\nsubprocess.run(sys.argv[1:], check=True)\nprint('peak_bytes=' + str(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss))"])
+                .args(["-c", "import resource, subprocess, sys\nrow = subprocess.check_output(sys.argv[1:], text=True).strip()\nprint(row, 'peak_bytes=' + str(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss))"])
                 .arg(&executable)
                 .args(&args)
                 .status()
@@ -237,13 +236,18 @@ fn main() -> Result<(), String> {
         && worker == "--worker"
         && (rest.is_empty() || rest == ["--proc-peak"])
     {
-        run(
+        let row = run(
             leaves.parse().map_err(|_| "leaves")?,
             old.parse().map_err(|_| "old millions")?,
             parse_rate(rate)?,
         )?;
         if rest == ["--proc-peak"] {
-            println!("peak_bytes={}", proc_peak().ok_or("peak RSS unavailable")?);
+            println!(
+                "{row} peak_bytes={}",
+                proc_peak().ok_or("peak RSS unavailable")?
+            );
+        } else {
+            println!("{row}");
         }
         return Ok(());
     }
