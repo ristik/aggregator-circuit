@@ -85,3 +85,25 @@ RAYON_NUM_THREADS=18 target/release/prove-file record.json --rate 1/4
 ```
 
 The JSON record has hexadecimal strings `envelope`, `old` and `new`, plus integer `tau` and `n`. For an absent old root use null or an empty string. The caller supplies the authenticated statement. The [stored vector](../testdata/integration.json) is also a valid input.
+
+## Ryzen 5 3600, one thread, quarter-rate C interface
+
+These are separate runs of the [ABI exercise](../crates/verifier-c/examples/exercise.rs) at `64aa57c` with Rust 1.99.1. Each process called `rsmt_warm_v1` once for all 56 setups and the known answers. It then proved the three workloads in order, 250 / 1 M, 250 / 100 M and 1,000 / 1 M. Cached times cover 50 calls to `rsmt_verify_v1` per shape, including decoding and public inputs. Prove time covers the batch prover only. The native build is a measurement variant. The release archive uses the baseline.
+
+```sh
+cargo +stable build --release --locked --offline -p verifier-c --example exercise
+RAYON_NUM_THREADS=1 target/release/examples/exercise
+RUSTFLAGS="-Ctarget-cpu=native" cargo +stable build --release --locked --offline -p verifier-c --example exercise
+RAYON_NUM_THREADS=1 target/release/examples/exercise
+```
+
+| Build | Warm ms | Height / Hash count | Proof bytes | Prove ms | Cached verify ms, min / median / max |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 2,815.807 | 2^16 / 4 | 1,111,786 | 37,386.224 | 28.187 / 28.425 / 34.684 |
+| Baseline | 2,815.807 | 2^17 / 3 | 926,061 | 59,830.077 | 22.053 / 22.370 / 28.399 |
+| Baseline | 2,815.807 | 2^18 / 3 | 953,015 | 123,777.400 | 22.126 / 22.696 / 28.791 |
+| Native | 2,742.245 | 2^16 / 4 | 1,111,786 | 10,624.416 | 27.008 / 27.554 / 31.937 |
+| Native | 2,742.245 | 2^17 / 3 | 926,061 | 17,035.511 | 20.910 / 21.310 / 28.423 |
+| Native | 2,742.245 | 2^18 / 3 | 953,015 | 34,563.110 | 21.159 / 21.568 / 24.332 |
+
+At 250 / 1 M, the native build reduced proving time from 37.39 to 10.62 seconds. Median verification fell from 28.43 to 27.55 ms. Peak RSS for the complete process was 9.85 GB for baseline and 9.84 GB for native.
