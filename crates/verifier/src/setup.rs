@@ -22,6 +22,9 @@ use p3_uni_stark::StarkConfig;
 use std::sync::OnceLock;
 use tree_air::TreeAir;
 
+#[cfg(feature = "compiled-setup")]
+pub mod compiled;
+
 type EF = BinomialExtensionField<F, 5>;
 type Mmcs = MerkleTreeMmcs<F, u8, SerializingHasher<Sha256>, Sha256Compress, 2, 32>;
 type Pcs = TwoAdicFriPcs<F, Radix2DitParallel<F>, Mmcs, ExtensionMmcs<F, EF, Mmcs>>;
@@ -147,7 +150,7 @@ pub struct Setup {
     pub data: ProverData<Config>,
 }
 
-fn prefix(revision: u8, rate: Rate, logs: &[usize], airs: &[AirKind]) -> Result<Vec<u8>, Error> {
+fn prefix_header(revision: u8, rate: Rate, logs: &[usize], airs: &[AirKind]) -> Vec<u8> {
     let mut bytes = b"aggregator_rsmt_v1/consistency/air-v2\0".to_vec();
     let mut push = |fields: &[usize]| {
         for &value in fields {
@@ -184,6 +187,16 @@ fn prefix(revision: u8, rate: Rate, logs: &[usize], airs: &[AirKind]) -> Result<
             base,
         ]);
     }
+    bytes
+}
+
+fn interactions(airs: &[AirKind]) -> Result<Vec<u8>, Error> {
+    let mut bytes = vec![];
+    let mut push = |fields: &[usize]| {
+        for &value in fields {
+            bytes.extend_from_slice(&(value as u32).to_be_bytes());
+        }
+    };
     for air in airs {
         let builder = InteractionSymbolicBuilder::<F, EF>::from_air(air, AirLayout::from_air(air));
         let local = builder.local_interactions();
@@ -222,6 +235,12 @@ fn prefix(revision: u8, rate: Rate, logs: &[usize], airs: &[AirKind]) -> Result<
             }
         }
     }
+    Ok(bytes)
+}
+
+fn prefix(revision: u8, rate: Rate, logs: &[usize], airs: &[AirKind]) -> Result<Vec<u8>, Error> {
+    let mut bytes = prefix_header(revision, rate, logs, airs);
+    bytes.extend(interactions(airs)?);
     Ok(bytes)
 }
 
@@ -269,10 +288,8 @@ impl Setup {
         Self::build(MEASUREMENT_TAG, rate, &logs)
     }
 
-    fn build(revision: u8, rate: Rate, logs: &[usize]) -> Result<Self, Error> {
-        let mut airs = vec![AirKind::Tree];
-        airs.resize(logs.len(), AirKind::Hash);
-        let challenger = Challenger::from_hasher(prefix(revision, rate, logs, &airs)?, Sha256);
+    fn config(rate: Rate, prefix: Vec<u8>) -> Config {
+        let challenger = Challenger::from_hasher(prefix, Sha256);
         let mmcs = Mmcs::new(SerializingHasher::new(Sha256), Sha256Compress, 0);
         let fri = FriParameters {
             log_blowup: rate as usize,
@@ -284,10 +301,16 @@ impl Setup {
             query_proof_of_work_bits: QUERY_GRIND,
             mmcs: ExtensionMmcs::new(mmcs),
         };
-        let config = Config::new(
+        Config::new(
             TwoAdicFriPcs::new(Radix2DitParallel::default(), mmcs, fri),
             challenger,
-        );
+        )
+    }
+
+    fn build(revision: u8, rate: Rate, logs: &[usize]) -> Result<Self, Error> {
+        let mut airs = vec![AirKind::Tree];
+        airs.resize(logs.len(), AirKind::Hash);
+        let config = Self::config(rate, prefix(revision, rate, logs, &airs)?);
         let data =
             ProverData::from_airs_and_degrees(&config, &airs, logs).map_err(|_| Error::Layout)?;
         let heights = logs.iter().map(|&log| 1 << log).collect::<Vec<_>>();

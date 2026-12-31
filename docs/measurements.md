@@ -148,7 +148,7 @@ Times are medians in milliseconds. **Total** is the median of each run's check a
 | 250 / 1 M | 1/4 | Old v1 | 4 | 39.06 | 81.98 | 568.92 | 691.20 | 15.20 | 362 | 1,111,701 | 3.182 |
 | 250 / 1 M | 1/4 | New v1 | 4 | 40.01 | 18.61 | 589.98 | 647.55 | 15.47 | 386 | 1,111,701 | 3.172 |
 | 250 / 1 M | 1/4 | Mixed | 4 | 38.51 | 13.08 | 410.58 | 460.51 | 14.41 | 543 | 1,161,209 | 2.401 |
-| 250 / 100 M | 1/4 | Old v1 | 4 | 32.68 | 137.00 | 870.52 | 1040.67 | 28.57 | 240 | 925,976 | 4.978 |
+| 250 / 100 M | 1/4 | Old v1 | 4 | 32.68 | 137.00 | 870.52 | 1040.67 | 28.57* | 240 | 925,976 | 4.978 |
 | 250 / 100 M | 1/4 | New v1 | 4 | 33.01 | 24.46 | 888.83 | 947.82 | 12.49 | 264 | 925,976 | 4.961 |
 | 250 / 100 M | 1/4 | Mixed | 4 | 32.46 | 15.88 | 617.09 | 665.36 | 12.48 | 376 | 964,834 | 3.648 |
 | 1,000 / 1 M | 1/2 | Old v1 | 2 | 38.00 | 256.92 | 1279.43 | 1574.35 | 15.00 | 635 | 1,784,499 | 5.915 |
@@ -158,6 +158,8 @@ Times are medians in milliseconds. **Total** is the median of each run's check a
 | 250 / 1 M | 1/2 | Mixed | 2 | 39.12 | 13.52 | 314.88 | 367.52 | 16.26 | 680 | 2,186,535 | 1.431 |
 | 250 / 100 M | 1/2 | Mixed | 2 | 32.31 | 20.28 | 451.53 | 504.11 | 13.34 | 496 | 1,809,267 | 2.167 |
 | 1,000 / 1 M | 1/4 | Mixed | 2 | 36.52 | 34.39 | 1431.57 | 1502.47 | 12.80 | 666 | 1,021,174 | 8.325 |
+
+\* The 28.57 ms figure is the original four-run median for old v1 at `4c79fbb` on the Mac. Two later checks of that build took 10.9 and 11.6 ms. Treat the original value as an outlier when comparing verification times.
 
 ### Cost of fewer Hash instances
 
@@ -172,3 +174,94 @@ Each row here uses two processes with the indicated limit. Compared with unrestr
 | 250 / 100 M | 1/4 | 2 | 18, 16 | 633.39 | 677.59 | 369 | 751,157 | 3.827 |
 | 1,000 / 1 M | 1/2 | 2 | 19, 18 | 1083.46 | 1149.63 | 870 | 1,468,449 | 5.347 |
 | 1,000 / 100 M | 1/2 | 2 | 20, 17 | 1830.94 | 1914.09 | 522 | 1,496,737 | 8.222 |
+
+## SP1 aggregation
+
+**Start with one Hash table and rate 1/4 for a GPU trial at 250 / 1 M.** Against the unmodified four-table verifier, the guest instruction count fell from 1,208 million to 129 million. The wire proof shrank by 51%. The trade was about 145 ms extra native work compared with four tables in the same build. Rate 1/8 reduced instructions further to 115 million for another 390 ms of native work. At 250 / 100 M, a single table added 724 ms. Keep the existing default for native-only use.
+
+The CPU run missed the goal of one compressed aggregate every 1–2 seconds. Benchmark the same step on the intended GPU hardware before choosing a custom recursive verifier. [Reproduction, input format and scope](../benchmarks/sp1/README.md) cover the guest, CPU and CUDA commands.
+
+### Native and guest work
+
+Measured on the 24 GB M5 Pro, native Rust 1.101.0 with `-Ctarget-cpu=native` and 18 Rayon threads. Each synthetic workload uses one canonical, equal-height proof. Native time includes setup, filling, proving, serialization and self-verification in a fresh process. For 250 / 1 M the values are medians of three runs. Larger cases are individual measurements sensitive to memory pressure. Use the actual table count k in the table as the limit for reproduction, or use limit 4 for default selection.
+
+The batch-capable guest at `0b1868b` (SP1 6.10.0; succinct rustc 1.96.0-dev) verified each proof independently using `execute` with eight Rayon threads on the host. Instructions are millions of RISC-V instructions from the SDK report. SHA counts are precompiled compression calls. The emulation column excludes program setup and contains **no SP1 proving time**. The different rates on the large cases keep native memory within local capacity.
+
+| New / old | Rate | log₂ height | k | Native ms | Wire bytes | Instructions M | SHA calls | Emulation s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 250 / 1 M | 1/4 | 16 | 4 | 732 | 1,111,786 | 356.53 | 20,534 | 5.02 |
+| 250 / 1 M | 1/4 | 17 | 2 | 712 | 718,320 | 202.78 | 14,518 | 2.87 |
+| 250 / 1 M | 1/4 | 18 | 1 | 877 | 541,757 | 128.88 | 12,380 | 1.84 |
+| 250 / 1 M | 1/2 | 18 | 1 | 650 | 982,754 | 171.66 | 21,857 | 2.47 |
+| 250 / 1 M | 1/8 | 18 | 1 | 1,267 | 396,031 | 114.90 | 9,166 | 1.64 |
+| 250 / 100 M | 1/4 | 17 | 3 | 984 | 926,061 | 280.37 | 17,741 | 3.95 |
+| 250 / 100 M | 1/4 | 18 | 2 | 1,297 | 741,690 | 205.27 | 15,367 | 2.90 |
+| 250 / 100 M | 1/4 | 19 | 1 | 1,708 | 555,277 | 130.27 | 12,751 | 1.85 |
+| 1,000 / 1 M | 1/4 | 18 | 3 | 1,872 | 953,015 | 282.56 | 18,712 | 3.97 |
+| 1,000 / 1 M | 1/2 | 18 | 3 | 1,308 | 1,784,584 | 357.49 | 34,281 | 5.09 |
+| 1,000 / 1 M | 1/2 | 20 | 1 | 2,671 | 1,075,202 | 180.02 | 24,458 | 2.59 |
+| 1,000 / 100 M | 1/2 | 19 | 3 | 2,814 | 1,826,376 | 360.37 | 35,526 | 5.13 |
+
+### Checking the plain transcript in the guest
+
+The [direct guest](../benchmarks/sp1/README.md#checking-the-plain-transcript-in-the-guest) decodes and verifies the plain consistency envelope inside SP1. It checks root continuity and commits each 77-byte statement. The four-round run used consecutive changes in disjoint subtrees. These are the original execution logs on the M5 Pro. Envelope bytes exclude the statements. Each SHA call count applies separately to compression and extension.
+
+| New / old | Rounds | Envelope bytes | Instructions | Decode | Verify | SHA calls each | SP1 gas | Execute s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 250 / 1 M | 1 | 127,672 | 23,751,163 | 2,300,029 | 21,322,129 | 13,146 | 29,432,467 | 0.42 |
+| 250 / 100 M | 1 | 185,772 | 35,671,214 | 3,570,718 | 31,958,211 | 19,786 | 44,765,324 | 0.64 |
+| 1,000 / 1 M | 1 | 440,682 | 80,970,678 | 8,041,346 | 72,463,077 | 44,596 | 100,769,350 | 1.45 |
+| 250 / 1 M | 4 | 510,968 | 95,028,216 | 9,206,719 | 85,319,345 | 52,616 | 111,939,608 | 1.69 |
+
+For 250 / 1 M the plain check used 29.4 M SP1 gas against 116.3 M for the earlier single-round guest verifying a one-table proof at rate 1/4. The batch-capable guest above used 117.3 M for the same proof. The plain check covers the transition directly, with no predecessor proof or recursive history.
+
+One CPU run for the plain 250 / 1 M input produced a compressed proof in 368.00 s and verified it in 0.027 s. The serialized compressed proof was 1,272,542 bytes. The process tree peaked at 11,012 MiB. The run used the [memory-saving settings](../benchmarks/sp1/README.md#cpu-memory-settings) with 16 Rayon threads, two trace chunk slots and single workers. Other work was running on the machine during this trial.
+
+### Where the time went
+
+At 250 / 1 M and rate 1/4, the earlier single-round guest was measured after each change. The final row here predates the batch-capable guest in the preceding table. Each row uses the same four-table proof or the same one-table proof throughout its column. The original guest called `Setup::cached` in a fresh VM, so a native process cache could not amortize the first call.
+
+| Guest variant | k = 4, instructions M | k = 1, instructions M |
+|---|---:|---:|
+| Runtime setup and original AIR | 1,208.11 | 368.36 |
+| Embedded setup and original AIR | 362.32 | 129.65 |
+| Embedded setup and revised AIR evaluation | 351.87 | 127.80 |
+
+The guest includes a 20,374-byte layout generated and checked against all 168 equal-height profiles on the build host. Four-table setup alone fell from 851.07 M to 3.12 M instructions. The remaining major cost is running the batch verifier. Fewer tables reduce both the number of opened fields and the number of times it evaluates Hash constraints. At rate 1/4 the opened rows alone drop from 843,120 bytes at k = 4 to 285,840 at k = 1. The proof still uses BabyBear, the degree-five extension and SHA-256 commitments.
+
+The Hash AIR reuses 16-bit A/E limbs across the IV, carry, rounds and digest checks, multiplies by base-field constants, and submits boolean constraints in 32-bit groups. It retains all 496 columns, the same polynomial identities and assertion order. In three interleaved before/after runs the median quotient span changed from 175 to 167 ms at k = 4, and from 272 to 260 ms at k = 1. The total native wall times moved by about 1% in the opposite direction. These samples support a guest saving and no clear native end-to-end gain. Repeated inputs produced identical proof bytes.
+
+The `study` example merges overlapping worker spans within each Plonky3 phase. Spans across phases can overlap, especially in the fused transform and commitment path. Avoid summing them. At k = 4, the median 616 ms batch prove included 220 ms in low-degree extension, 167 ms evaluating the quotient, 94 ms building Merkle trees, 45 ms reducing openings, 23 ms interpolating, 11 ms generating lookup permutations and 2.6 ms in the FRI prover span. These numbers point to transforms, quotient evaluation and matrix traffic as the next native work. The pinned batch prover also clones the main matrices before committing them. Their raw size is 575,930,368 bytes at k = 4 and height 65,536. A change to ownership upstream would need to preserve the rows used to produce the lookup permutations.
+
+### Recursive CPU trial
+
+The timed recursive case used 250 / 1 M, one Hash table and rate 1/8, the least guest work in the table. The Mac generated and verified a real compressed starting checkpoint under the same program key as the next step. The guest issued one deferred verification request and checked the Plonky3 proof, root continuity, history update and all 138 output bytes. It used 114,786,135 instructions and 9,166 SHA compression calls. The execution report took 1.69 s. SP1 6.10.0 checks each attachment independently during `execute`. Only a completed compressed proof enforces the match with the guest’s requests. The CPU prover then started a fresh timed call for the compressed successor.
+
+The default shard limits reached the local 12,000 MiB process-tree guard about a minute into the step. The retry set `ELEMENT_THRESHOLD=134217728`, `HEIGHT_THRESHOLD=2097152` and two trace chunk slots. It generated the starting checkpoint in 30.710 s and verified it in 0.028 s. Both runs used 16 Rayon threads and one worker each for core proving, recursion proving, recursion execution, preparation, splicing and deferred proofs. These are local memory settings. They do not predict performance on other machines.
+
+**The retry still had no compressed successor after 371 seconds of proving.** The external guard stopped the benchmark when the combined sampled resident set reached 12,070 MiB. The timer started on the `start=step` marker, after checkpoint proving and diagnostic execution. This is a lower bound for this run. Other local build checks ran during part of the retry. There is no completed successor or GPU timing to report, and the checkpoint alone does not establish a steady-state rate.
+
+At this shape the two-second target means proving at least 57.4 million guest instructions per second while also handling the precompiles, predecessor and compression. Emulator speed alone cannot establish that throughput. On a target server, time consecutive compressed steps and verify each against the pinned key. If the measured cadence misses the target, prototype a dedicated batch verifier circuit, budgeting separately for the opened rows, SHA-256 paths, extension-field operations and recursive checkpoint. Keep the tree and inclusion proofs unchanged.
+
+### Batching rounds
+
+**Batching the history step can help the schedule. Feeding it all the original shard proofs still leaves almost all the verification work.** For a sustained round every 1–2 seconds, a batch of four has 4–8 seconds to finish on average. A round at the front of a batch waits for three more arrivals before that batch can close. If the requirement is a new published checkpoint every 1–2 seconds, that stricter deadline still applies.
+
+The following run used the [batch-capable guest](../benchmarks/sp1/README.md#batching-and-separate-aggregation) and four consecutive 250-leaf transitions. Each touched a separate subtree with the 1 M workload counts, one Hash table and rate 1/4. The CPU produced and verified an initial SP1 compressed checkpoint in 30.268 s plus 0.025 s. Each measurement used that same real predecessor once and executed a longer prefix of the chain. Every intermediate root and header went into the history. These are execution measurements. The earlier CPU time limit result applies to the single-round guest before batching was added.
+
+| Rounds | Native proof bytes | Full serialized SP1 input | Guest instructions M | M per round | SHA calls |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 537,085 | 1,809,923 | 127.96 | 127.96 | 12,234 |
+| 2 | 1,073,210 | 2,346,056 | 250.66 | 125.33 | 24,419 |
+| 3 | 1,611,063 | 2,883,917 | 373.51 | 124.50 | 36,658 |
+| 4 | 2,151,220 | 3,424,082 | 496.60 | 124.15 | 48,987 |
+
+Going from one to four rounds saved about 3% of guest instructions per round. Each extra round added roughly 123 M instructions. Setup stayed near 3.08 M for the entire batch. The fixed cost of SP1 compression and deferred proving can also be amortized, but its effect needs a completed proving run. Dividing emulation time by four does not measure that saving.
+
+**Separate aggregation.** With `--split`, workers can produce independent one-round aggregates. The serial history step reads 144 bytes of framing and prior public values plus 85 bytes per header, just 484 guest bytes at four rounds. Its separate proof stream contains five compressed proofs and their keys, including the predecessor. The workers still have to process all the original shard proofs. They need enough parallel capacity to keep up with incoming rounds.
+
+The direct batch's checkpoint proof and key added 1,272,646 bytes to bincode-serialized SP1Stdin. In the split case the four additional proof/key pairs would each have to average below 537,720 bytes to reduce the total history input in this example. That threshold is (2,151,220 − 4 × 85) / 4. A checkpoint's size is only a reference. Actual one-round aggregate sizes, the complete split path and GPU throughput remain unmeasured. Use the paired `--batch 4` and `--batch 4 --split` commands on the target prover.
+
+**Batching before proof creation.** A separate experiment held the starting and ending roots, four sets of 250 inserts, timestamp, rate 1/2 and single Hash table fixed. With independent native proofs the four-round guest read 3,927,656 proof bytes and ran 667.01 M instructions. One 1,000-leaf endpoint proof took 1,071,586 bytes and 177.13 M instructions. The native times were 2.36 s in total for the four proofs and 2.50 s for the joint proof. Both guest runs excluded a predecessor. The joint proof omits the three intermediate roots and their individual transition claims. It only demonstrates the possible saving from sharing proof machinery across a batch.
+
+For full history, the next native design to compare is a single proof over several ordered transitions that still binds each old and new root, timestamp and count, enforces continuity, and commits the ordered history. That would require a new circuit profile and review. Concatenating the synthetic inputs cannot establish those claims.

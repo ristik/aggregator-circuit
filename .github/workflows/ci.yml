@@ -3,14 +3,21 @@ on: [push, pull_request]
 
 jobs:
   check:
+    strategy:
+      matrix:
+        features: ["", "--all-features"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
       - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace --features prover/mixed-height
+        if: matrix.features == ''
+      - run: cargo clippy --locked --workspace --all-targets ${{ matrix.features }} -- -D warnings
+      - run: cargo test --locked --workspace ${{ matrix.features }}
       - run: cargo test --locked --release -p prover --lib mismatched_witnesses_are_refused
+        if: matrix.features == ''
+      - run: cargo test --locked --release -p verifier --features compiled-setup --lib generated_layout_covers_all_shapes -- --ignored
+        if: matrix.features == '--all-features'
   c-interface:
     strategy:
       matrix:

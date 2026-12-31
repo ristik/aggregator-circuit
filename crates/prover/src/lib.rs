@@ -5,7 +5,7 @@ mod bus;
 #[cfg(feature = "mixed-height")]
 pub mod mixed;
 mod workload;
-pub use workload::workload;
+pub use workload::{workload, workload_chain, workload_endpoints};
 
 use hash_air::{Block, Family, Packing, Plan};
 use native::{Envelope, Message, Row, Statement};
@@ -179,6 +179,21 @@ pub fn prove(
     rate: Rate,
     cap: Option<usize>,
 ) -> Result<Output, Error> {
+    prove_with_hash_limit(envelope, statement, rate, cap, 4)
+}
+
+/// Limit the number of Hash AIR instances to trade prover work for fewer
+/// openings in a recursive verifier. All profiles use the regular wire codec.
+pub fn prove_with_hash_limit(
+    envelope: &Envelope,
+    statement: Statement,
+    rate: Rate,
+    cap: Option<usize>,
+    max_hashes: usize,
+) -> Result<Output, Error> {
+    if !(1..=4).contains(&max_hashes) {
+        return Err(Error::NoShape);
+    }
     let start = Instant::now();
     let Some(witness) = Witness::prepare(envelope, statement)? else {
         return Ok(Output {
@@ -197,7 +212,7 @@ pub fn prove(
     let mut limited = false;
     for shape in candidates(&witness.families, witness.rows.len(), rate) {
         let k = shape.hashes();
-        if tried[k - 1] {
+        if k > max_hashes || tried[k - 1] {
             continue;
         }
         if cap.is_some_and(|max| verifier::minimum_bytes(shape) > max) {
