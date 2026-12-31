@@ -1,5 +1,8 @@
 //! One-thread measurements and a deterministic, bounded ABI exercise.
-use native::Statement;
+#[path = "../../prover/tests/support/genesis.rs"]
+mod fixtures;
+
+use native::{Envelope, Statement};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use verifier::Rate;
@@ -30,14 +33,23 @@ impl Sample {
     }
 }
 
-fn samples() -> Vec<Sample> {
+fn samples(exercise: bool) -> Vec<Sample> {
     let start = Instant::now();
     assert_eq!(rsmt_warm_v1(), 0);
     println!("warm_ms={:.3}", start.elapsed().as_secs_f64() * 1000.);
-    [(250, 1), (250, 100), (1000, 1)]
+    let mut inputs: Vec<(Envelope, Statement)> = if exercise {
+        [1, 7, 13, 19].into_iter().map(fixtures::genesis).collect()
+    } else {
+        Vec::new()
+    };
+    inputs.push(prover::workload(250, 1).unwrap());
+    if !exercise {
+        inputs.push(prover::workload(250, 100).unwrap());
+        inputs.push(prover::workload(1000, 1).unwrap());
+    }
+    inputs
         .into_iter()
-        .map(|(leaves, old)| {
-            let (envelope, statement) = prover::workload(leaves, old).unwrap();
+        .map(|(envelope, statement)| {
             let proof = prover::prove(&envelope, statement, Rate::Quarter, None).unwrap();
             let shape = proof.shape.unwrap();
             let sample = Sample {
@@ -79,10 +91,15 @@ fn measure(samples: &[Sample]) {
 
 fn exercise(mut samples: Vec<Sample>, duration: Duration) {
     static PANICS: AtomicUsize = AtomicUsize::new(0);
-    std::panic::set_hook(Box::new(|_| {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
         PANICS.fetch_add(1, Ordering::Relaxed);
+        hook(info);
     }));
-    let mut state = 42u64;
+    const SEED: u64 = 42;
+    let mut state = SEED;
+    let checkpoint = std::env::temp_dir().join(format!("exercise-{}.case", std::process::id()));
+    println!("seed={SEED} checkpoint={}", checkpoint.display());
     let mut counts = [0u64; 6];
     let mut cases = 0usize;
     let start = Instant::now();
@@ -93,32 +110,37 @@ fn exercise(mut samples: Vec<Sample>, duration: Duration) {
         let size = sample.bytes.len();
         state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
         let pos = (state >> 16) as usize % size;
+        let at = match mode {
+            1 => pos % 32,
+            2 => pos % 85,
+            3 => 85 + pos % 100,
+            4 => size - 1 - pos % 256,
+            _ => pos,
+        };
+        let bit = state >> 61;
+        let mask = 1 << bit;
+        let case =
+            format!("seed={SEED} case={cases} sample={index} mode={mode} position={at} bit={bit}");
+        std::fs::write(&checkpoint, &case).unwrap();
         let status = match mode {
-            0 => sample.verify(pos),
+            0 => sample.verify(at),
             1 => {
-                let key = &mut sample.statement.new.as_mut().unwrap()[pos % 32];
-                *key ^= 1;
+                sample.statement.new.as_mut().unwrap()[at] ^= mask;
                 let status = sample.verify(size);
-                sample.statement.new.as_mut().unwrap()[pos % 32] ^= 1;
+                sample.statement.new.as_mut().unwrap()[at] ^= mask;
                 status
             }
-            mode => {
-                let at = match mode {
-                    2 => pos % 85,
-                    3 => 85 + pos % 100,
-                    4 => size - 1 - pos % 256,
-                    _ => pos,
-                };
-                let bit = 1 << (state % 8);
-                sample.bytes[at] ^= bit;
+            _ => {
+                sample.bytes[at] ^= mask;
                 let status = sample.verify(size);
-                sample.bytes[at] ^= bit;
+                sample.bytes[at] ^= mask;
                 status
             }
         };
+        assert!((1..=4).contains(&status), "{case} status={status}");
+        assert_eq!(PANICS.load(Ordering::Relaxed), 0, "{case}");
         counts[status as usize] += 1;
         cases += 1;
-        assert!((1..=4).contains(&status), "case {cases}, status {status}");
     }
     let panics = PANICS.load(Ordering::Relaxed);
     println!(
@@ -129,12 +151,14 @@ fn exercise(mut samples: Vec<Sample>, duration: Duration) {
     for s in samples {
         assert_eq!(s.verify(s.bytes.len()), 0);
     }
+    if cases > 0 {
+        std::fs::remove_file(checkpoint).unwrap();
+    }
 }
 
 fn main() {
-    let samples = samples();
     match std::env::args().nth(1) {
-        None => measure(&samples),
-        Some(seconds) => exercise(samples, Duration::from_secs(seconds.parse().unwrap())),
+        None => measure(&samples(false)),
+        Some(seconds) => exercise(samples(true), Duration::from_secs(seconds.parse().unwrap())),
     }
 }
