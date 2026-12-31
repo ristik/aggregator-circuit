@@ -12,4 +12,5 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -Icrates/verifier-c/include \
     crates/verifier-c/tests/c/check.c target/c-api/libverifier_c.a -lm $libs -o target/c-check/check
 target/c-check/check target/c-check/proof.bin
 target/c-check/check target/c-check/proof.bin 524288
-CGO_ENABLED=1 go run crates/verifier-c/tests/go/main.go testdata/integration.json
+# Go's cache does not track changes to the external archive.
+CGO_ENABLED=1 go run -a crates/verifier-c/tests/go/main.go testdata/integration.json

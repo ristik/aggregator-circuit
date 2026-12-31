@@ -6,7 +6,7 @@ mkdir -p target
 base=$(mktemp -d "$PWD/target/repro.XXXXXX")
 trap 'rm -rf "$base"' EXIT
 for build in first second; do
-    CARGO_TARGET_DIR="$base/$build" sh crates/verifier-c/build.sh
+    sh crates/verifier-c/build.sh "$base/$build"
     cmp target/c-api/libverifier_c.a "$base/$build/c-api/libverifier_c.a"
 done
 if command -v sha256sum >/dev/null; then
