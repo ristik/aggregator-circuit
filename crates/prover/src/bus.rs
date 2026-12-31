@@ -28,6 +28,74 @@ fn fixture() -> (Trace, Statement) {
     (envelope.trace(statement, 512, true).unwrap(), statement)
 }
 
+// Plonky3's debug assertions check the witness before proving. Exercise the
+// verifier with actual proofs in the release build, where those checks are off.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "requires release-mode prove_batch")]
+fn mismatched_witnesses_are_refused() {
+    let (mut tree, truth) = fixture();
+    let families = tree
+        .families
+        .iter()
+        .map(|f| family(&f.message))
+        .collect::<Vec<_>>();
+    let plan = hash_air::pack(&families, &[512, 512]).unwrap();
+    assert!(!plan.instances[1].families().is_empty());
+    let rate = Rate::Quarter;
+    let shape = Shape::new(rate, 9, 2).unwrap();
+    let setup = Setup::cached(shape).unwrap();
+    let mut matrices = vec![tree_air::matrix(&tree)];
+    matrices.extend(plan.instances.iter().map(|i| hash_air::fill(i, &families)));
+    let verify_claim = |matrices: &[RowMajorMatrix<BabyBear>], claim: Statement| {
+        let public = setup.public_values(claim).unwrap();
+        let refs = matrices.iter().collect::<Vec<_>>();
+        let instances = StarkInstance::new_multiple(&setup.airs, &refs, &public);
+        let proof = prove_batch(&setup.config, &instances, &setup.data).unwrap();
+        let bytes = verifier::encode(shape, claim, &proof).unwrap();
+        verifier::verify(&bytes, claim, rate)
+    };
+    // Keep the original stream IDs while the second Hash instance uses its base.
+    assert_eq!(
+        verify_claim(&matrices, truth),
+        Err(verifier::Error::InvalidProof)
+    );
+    renumber(&mut tree, &plan);
+    matrices[0] = tree_air::matrix(&tree);
+    verify_claim(&matrices, truth).unwrap();
+    let changed = |mut digest: native::Digest| {
+        digest[0] ^= 1;
+        digest
+    };
+    for claim in [
+        Statement {
+            tau: truth.tau + 1,
+            ..truth
+        },
+        Statement {
+            n: truth.n + 1,
+            ..truth
+        },
+        Statement {
+            new: truth.new.map(changed),
+            ..truth
+        },
+        Statement {
+            old: truth.old.map(changed),
+            ..truth
+        },
+    ] {
+        assert_eq!(
+            verify_claim(&matrices, claim),
+            Err(verifier::Error::InvalidProof)
+        );
+    }
+    matrices.swap(1, 2);
+    assert_eq!(
+        verify_claim(&matrices, truth),
+        Err(verifier::Error::InvalidProof)
+    );
+}
+
 #[test]
 fn real_tree_and_hash_requests() {
     let (mut tree, statement) = fixture();

@@ -155,6 +155,7 @@ fn empty_rounds_preserve_root_presence() {
         };
         let out = prove(&env, s, Rate::Quarter, None).unwrap();
         assert!(out.bytes.is_empty());
+        assert!(out.verifying.is_zero());
         verify(&out.bytes, s, Rate::Quarter).unwrap();
         assert!(verify(&[0], s, Rate::Quarter).is_err());
     }
@@ -173,6 +174,7 @@ fn one_to_four_instances_and_proof_limits() {
     for (n, k) in [(1, 1), (7, 2), (13, 3), (19, 4)] {
         let (env, s) = genesis(n);
         let proof = prove(&env, s, Rate::Quarter, None).unwrap();
+        assert!(!proof.verifying.is_zero());
         let shape = proof.shape.unwrap();
         assert_eq!((shape.height(), shape.hashes()), (512, k));
         verify(&proof.bytes, s, Rate::Quarter).unwrap();
