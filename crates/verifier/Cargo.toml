@@ -18,9 +18,7 @@ p3-dft.workspace = true
 p3-field.workspace = true
 p3-fri.workspace = true
 p3-lookup.workspace = true
-p3-matrix.workspace = true
 p3-merkle-tree.workspace = true
-p3-security.workspace = true
 p3-sha256.workspace = true
 p3-symmetric.workspace = true
 p3-uni-stark.workspace = true
@@ -28,3 +26,4 @@ p3-uni-stark.workspace = true
 [dev-dependencies]
 hex.workspace = true
 serde_json.workspace = true
+p3-security.workspace = true

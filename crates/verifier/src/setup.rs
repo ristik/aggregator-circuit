@@ -19,6 +19,7 @@ use p3_merkle_tree::MerkleTreeMmcs;
 use p3_sha256::{Sha256, Sha256Compress};
 use p3_symmetric::SerializingHasher;
 use p3_uni_stark::StarkConfig;
+use std::sync::OnceLock;
 use tree_air::TreeAir;
 
 type EF = BinomialExtensionField<F, 5>;
@@ -79,6 +80,11 @@ impl Shape {
     }
     pub fn cells(self) -> usize {
         (278 + 516 * self.hashes) * self.height()
+    }
+
+    fn cache_index(self) -> usize {
+        let rate = self.rate as usize - 1;
+        (rate * 14 + self.log_height - 9) * 4 + self.hashes - 1
     }
     pub(crate) fn folds(self) -> Vec<usize> {
         let blowup = self.rate as usize;
@@ -218,6 +224,15 @@ fn prefix(shape: Shape, airs: &[AirKind]) -> Result<Vec<u8>, Error> {
 }
 
 impl Setup {
+    /// Setup depends on the shape alone. There are 3 * 14 * 4 admitted shapes.
+    pub fn cached(shape: Shape) -> Result<&'static Self, Error> {
+        static CACHE: [OnceLock<Result<Setup, Error>>; 168] = [const { OnceLock::new() }; 168];
+        CACHE[shape.cache_index()]
+            .get_or_init(|| Self::new(shape))
+            .as_ref()
+            .map_err(|&error| error)
+    }
+
     pub fn new(shape: Shape) -> Result<Self, Error> {
         let mut airs = vec![AirKind::Tree];
         airs.extend(vec![AirKind::Hash; shape.hashes]);
@@ -303,6 +318,24 @@ impl Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_covers_each_shape_once() {
+        let mut seen = [false; 168];
+        for rate in [Rate::Half, Rate::Quarter, Rate::Eighth] {
+            for h in 9..=22 {
+                for k in 1..=4 {
+                    let index = Shape::new(rate, h, k).unwrap().cache_index();
+                    assert!(!seen[index]);
+                    seen[index] = true;
+                }
+            }
+        }
+        assert!(seen.into_iter().all(|slot| slot));
+        let shape = Shape::new(Rate::Quarter, 9, 2).unwrap();
+        let setup = Setup::cached(shape).unwrap();
+        assert!(std::ptr::eq(setup, Setup::cached(shape).unwrap()));
+    }
     use p3_security::{
         GrindingSites, InstanceShape, StarkAirParams,
         fri::FriRegime,

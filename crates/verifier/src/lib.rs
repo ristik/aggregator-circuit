@@ -18,6 +18,8 @@ pub enum Error {
 }
 
 /// The caller supplies the authenticated context and permitted rate.
+/// Check the signed leaf count against the authenticated round before
+/// converting it to `Statement::n` or any field element.
 /// The empty transition has no proof bytes and preserves root presence.
 pub fn verify(bytes: &[u8], statement: Statement, rate: Rate) -> Result<(), Error> {
     if statement.n == 0 {
@@ -29,7 +31,7 @@ pub fn verify(bytes: &[u8], statement: Statement, rate: Rate) -> Result<(), Erro
     }
     let (shape, proof) = wire::decode(bytes, statement, rate)?;
     std::panic::catch_unwind(|| {
-        let setup = Setup::new(shape)?;
+        let setup = Setup::cached(shape)?;
         let public = setup.public_values(statement)?;
         verify_batch(
             &setup.config,

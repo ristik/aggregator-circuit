@@ -24,6 +24,8 @@ pub struct Output {
     pub check_rows: Duration,
     pub filling: Duration,
     pub proving: Duration,
+    /// Time spent verifying the returned proof, including wire decoding.
+    pub verifying: Duration,
 }
 
 fn blocks(message: &[u8], packing: Packing) -> [Block; 2] {
@@ -89,6 +91,7 @@ fn renumber(trace: &mut Trace, plan: &Plan) {
 /// and batch as it produces the witness. An empty round has no STARK.
 /// For each instance count we try the smallest height that packs, as in
 /// section 13.7. The byte limit applies to the actual serialized proof.
+/// The caller checks the signed leaf count before converting it to `Statement::n`.
 pub fn prove(
     envelope: &Envelope,
     statement: Statement,
@@ -106,6 +109,7 @@ pub fn prove(
             check_rows: start.elapsed(),
             filling: Duration::ZERO,
             proving: Duration::ZERO,
+            verifying: Duration::ZERO,
         });
     }
     if envelope.ops.len() > 1 << 22 {
@@ -139,7 +143,7 @@ pub fn prove(
             continue;
         };
         tried[k - 1] = true;
-        let setup = Setup::new(shape).map_err(Error::Verifier)?;
+        let setup = Setup::cached(shape).map_err(Error::Verifier)?;
         let public = setup.public_values(statement).map_err(Error::Verifier)?;
         check_rows += start.elapsed();
         let start = Instant::now();
@@ -170,12 +174,16 @@ pub fn prove(
             limited = true;
             continue;
         }
+        let start = Instant::now();
+        verifier::verify(&bytes, statement, rate).map_err(Error::Verifier)?;
+        let verifying = start.elapsed();
         return Ok(Output {
             bytes,
             shape: Some(shape),
             check_rows,
             filling,
             proving,
+            verifying,
         });
     }
     Err(if limited {
@@ -185,6 +193,7 @@ pub fn prove(
     })
 }
 
+/// Decode and prove an envelope with the same signed count check as `prove`.
 pub fn prove_bytes(
     bytes: &[u8],
     statement: Statement,
