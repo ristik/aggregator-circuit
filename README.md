@@ -13,3 +13,5 @@ Before deployment, [check the security report for your integration](docs/design.
 The [SP1 benchmark](benchmarks/sp1/README.md) measures one native shard proof and a recursive checkpoint. See [the trade-off between native proving and guest verification](docs/measurements.md#sp1-aggregation) before choosing the Hash table limit. These experiments leave the default prover and the deployed tree format unchanged.
 
 For [local unequal-height benchmarks](docs/measurements.md#unequal-height-benchmarks), build the prover with `--features mixed-height` and pass `--mixed` to `bench` or `prove-file`. This mode proves and self-verifies in memory. The Rust and C verification interfaces still accept only revision 1. The pinned parameter calculation covers equal heights only.
+
+The [history checker](crates/history/README.md) replays shard histories, checks plain consistency proofs and builds a compact network checkpoint for audits. It includes a synthetic workload generator and a read-only MongoDB exporter.
