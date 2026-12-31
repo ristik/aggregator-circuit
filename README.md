@@ -15,3 +15,5 @@ The [SP1 benchmark](benchmarks/sp1/README.md) measures one native shard proof an
 For [local unequal-height benchmarks](docs/measurements.md#unequal-height-benchmarks), build the prover with `--features mixed-height` and pass `--mixed` to `bench` or `prove-file`. This mode proves and self-verifies in memory. The Rust and C verification interfaces still accept only revision 1. The pinned parameter calculation covers equal heights only.
 
 The [history checker](crates/history/README.md) replays shard histories, checks plain consistency proofs and builds a compact network checkpoint for audits. It includes a synthetic workload generator and a read-only MongoDB exporter.
+
+The [SP1 history program](sp1/history/README.md) proves one network checkpoint across the complete initial shard scheme. A later checkpoint can resume from the saved shard states and peaks.

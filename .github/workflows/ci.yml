@@ -25,6 +25,40 @@ jobs:
         if: matrix.features == ''
       - run: cargo test --locked --release -p verifier --features compiled-setup --lib generated_layout_covers_all_shapes -- --ignored
         if: matrix.features == '--all-features'
+  sp1-history:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - name: Install SP1 6.10.0
+        run: |
+          curl -fsSL https://sp1up.succinct.xyz | bash
+          ~/.sp1/bin/sp1up --version 6.10.0
+          echo "$HOME/.sp1/bin" >> "$GITHUB_PATH"
+      - run: sh sp1/history/build.sh
+      - id: host
+        run: cargo build --locked --release --manifest-path sp1/history/host/Cargo.toml
+      - name: Compare the program key
+        run: |
+          sp1/history/host/target/release/sp1-history key > target/study/program.hex
+          cmp sp1/history/program.hex target/study/program.hex
+          cp sp1/history/program.vk target/study/program.vk
+          sp1/history/host/target/release/sp1-history write-key
+          cmp sp1/history/program.vk target/study/program.vk
+      - id: checker
+        if: always() && steps.host.outcome == 'success'
+        run: cargo build --locked --release -p history
+      - name: Execute a synthetic history
+        if: always() && steps.checker.outcome == 'success'
+        run: |
+          target/release/generate idle --seed 42 --shards 4 --rounds 100 > target/study/idle.jsonl
+          sp1/history/host/target/release/sp1-history execute --synthetic target/study/idle.jsonl
+      - name: Check guest refusals
+        if: always() && steps.checker.outcome == 'success'
+        run: |
+          test_bin=$(cargo test --locked --release --manifest-path sp1/history/host/Cargo.toml --no-run --message-format=json | jq -r 'select(.profile.test and .executable != null) | .executable')
+          "$test_bin" --ignored --exact tests::guest_refusals
   export:
     runs-on: ubuntu-latest
     defaults:
