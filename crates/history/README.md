@@ -22,12 +22,19 @@ Use a read-only MongoDB account with `find` on `blocks` and `aggregator_records`
 
 ```sh
 (cd tools/export && go run . DATABASE /path/to/rounds.jsonl)
-target/release/history /path/to/rounds.jsonl
+target/release/history genesis networks/regen13.json
+target/release/history --genesis networks/regen13.json /path/to/rounds.jsonl
 ```
 
 Use a complete, unpruned database for one standalone or BFT shard. The exporter reads the latest finalized index at startup and streams finalized blocks up to that index with majority reads. It selects records for the finalized proposal, checks leaf indices and reference times, and refuses a changed root without leaves. Use a single writer and a dedicated output file. Run the same command with the same path to resume. A nonempty file must start with the exact header `{"format":"aggregator-history-v2"}` and a newline. Only then can the exporter discard an incomplete final line. It compares the last complete block with the database before appending. Use a stable snapshot for a fixed cut across runs.
 
-The checker compares each block index, previous root, root and reference time with its CBOR input record. It uses the shard certificate for the exact prefix. For a shard in a larger scheme, pass `--scheme 40,c0` with the complete ordered list of hex prefixes, as in this two-shard example. The standalone default is `80`. The CLI uses zero network, partition and trust-base identifiers for offline replay. It outputs a network state only for a complete scheme.
+The checker compares each block index, previous root, root and reference time with its CBOR input record. With `--genesis FILE` it checks the seal network and Unicity Tree certificate partition on every record. Pass one complete export per shard, in any file order. Each file starts at position zero and must contain exactly one shard. The checker requires the entire ordered scheme, including idle shards. For a local partial replay, `--scheme 40,c0` supplies the two prefixes. The legacy offline mode uses zero network, partition and trust-base identifiers. Use an explicit genesis for a network checkpoint.
+
+### Genesis file
+
+The JSON fields are `network` (u16), `partition` (u32), `trust_base` (32 bytes in hex), `time` (initial u64) and `shards` (ordered hex IDs with end markers). The initial round and root are zero. The [public testnet file](../../networks/regen13.json) uses network 3, partition 7, time zero and shard `80`. Its digest is `33aad3c0dcb70ccc065be7e0a251adb32d64e66491a102588887b7d5fbcb3c08`.
+
+The first trust-base hash is the version-2 genesis entry's `EntryID`, the value pinned as `GenesisEntryID` in bft-core. It is SHA-256 of the deterministic, tagged CBOR returned by `RootTrustBaseV2.SigBytes()`, with the signature field encoded as null. The signatures themselves are excluded. To reproduce it, fetch [epoch one](https://pos.staging.unicity.network/api/v1/trustbases?from=1&to=1), decode the page with bft-go-base's `types.DecodeTrustBaseResponse(data, types.TrustBasePageLimits)`, and call `EntryID()` on the first entry. Check that the network is 3, the page starts and ends at epoch 1 and the result matches `EndEntryID`. Compare the network and partition with the seal and Unicity Tree certificate of the export. Independently authenticate the trust-base pin before relying on it.
 
 The public `certificate_root` function maps a 32-byte zero digest to the empty tree. CBOR null and empty byte strings are allowed only on the initial record and its repeats. For local tests, `--stub` also permits the unsigned stub's missing previous hash and uses the stored previous block root instead. The checker reports each shard's first and last rounds and skipped round numbers. Gaps are legal. Detecting a missing trailing block or an idle round omitted before export requires an independent inventory.
 
