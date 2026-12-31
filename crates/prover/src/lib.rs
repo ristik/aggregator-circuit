@@ -2,6 +2,8 @@
 
 #[cfg(test)]
 mod bus;
+mod workload;
+pub use workload::workload;
 
 use hash_air::{Block, Family, Packing, Plan};
 use native::{Envelope, Message, Statement, Trace};

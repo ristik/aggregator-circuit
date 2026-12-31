@@ -15,6 +15,7 @@ pub enum Error {
     Layout,
     Encoding,
     InvalidProof,
+    Internal,
 }
 
 /// The caller supplies the authenticated context and permitted rate.
@@ -42,5 +43,5 @@ pub fn verify(bytes: &[u8], statement: Statement, rate: Rate) -> Result<(), Erro
         )
         .map_err(|_| Error::InvalidProof)
     })
-    .map_err(|_| Error::InvalidProof)?
+    .map_err(|_| Error::Internal)?
 }

@@ -11,10 +11,10 @@ tree-air.workspace = true
 verifier.workspace = true
 p3-batch-stark = { workspace = true, features = ["parallel"] }
 sha2.workspace = true
-
-[dev-dependencies]
 hex.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
 p3-lookup.workspace = true
 p3-air.workspace = true
 p3-baby-bear.workspace = true
