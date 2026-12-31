@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/hash-air", "crates/native", "crates/tree-air"]
+members = ["crates/hash-air", "crates/native", "crates/tree-air", "crates/verifier", "crates/prover"]
 resolver = "3"
 
 [workspace.package]
@@ -8,6 +8,11 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+hash-air = { path = "crates/hash-air" }
+tree-air = { path = "crates/tree-air" }
+verifier = { path = "crates/verifier" }
+postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
+p3-security = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 native = { path = "crates/native" }
 p3-air = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
 p3-baby-bear = { git = "https://github.com/Plonky3/Plonky3", rev = "0d803737b681774186cd283b1fd2d8e493655c82" }
