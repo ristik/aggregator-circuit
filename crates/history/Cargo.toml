@@ -1,0 +1,27 @@
+[package]
+name = "history"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["replay"]
+replay = ["dep:ciborium", "dep:hex", "dep:rsmt", "dep:serde", "dep:serde_json"]
+
+[dependencies]
+native.workspace = true
+sha2.workspace = true
+ciborium = { version = "0.2.2", optional = true }
+hex = { workspace = true, optional = true }
+rsmt = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
+[dev-dependencies]
+hex.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "history"
+path = "src/main.rs"
+required-features = ["replay"]
