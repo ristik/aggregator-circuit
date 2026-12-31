@@ -76,11 +76,8 @@ fn verify<P: Prover>(
         return Err("checkpoint state does not match public values".into());
     }
     let network = NetworkState::decode(&public[64..]).map_err(|_| "damaged network state")?;
-    println!(
-        "verify_s={seconds:.3} genesis={} network={}",
-        hex::encode(genesis),
-        hex::encode(network.encode())
-    );
+    println!("verify_s={seconds:.3} genesis={}", hex::encode(genesis));
+    println!("network={}", hex::encode(network.encode()));
     Ok(network)
 }
 

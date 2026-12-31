@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod certificate;
 mod replay;
 use history::Shard;
 use replay::{Mode, files, genesis_for, read_start, scheme};
@@ -7,6 +8,12 @@ use std::env;
 
 fn main() -> Result<(), String> {
     let mut args = env::args().skip(1);
+    if let Some(command) = args.next() {
+        if matches!(command.as_str(), "path" | "certificate") {
+            return certificate::run(&command, args.collect()).map_err(|e| format!("refused: {e}"));
+        }
+        args = env::args().skip(1);
+    }
     let mut mode = Mode::Certificates;
     let mut start = None;
     let mut shards = scheme(1)?;
