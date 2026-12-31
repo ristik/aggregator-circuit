@@ -23,7 +23,7 @@ jobs:
           go-version: '1.27.4'
           cache: false
       - run: rustup toolchain install
-      - run: cargo build --locked --release -p verifier-c
+      - run: sh crates/verifier-c/build.sh
       - run: sh crates/verifier-c/tests/run.sh
-      - run: python3 crates/verifier-c/tests/stack.py target/c-api/check target/c-api/proof.bin
+      - run: python3 crates/verifier-c/tests/stack.py target/c-check/check target/c-check/proof.bin
       - run: sh crates/verifier-c/tests/reproduce.sh

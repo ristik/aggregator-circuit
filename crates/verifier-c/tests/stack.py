@@ -7,6 +7,7 @@ import sys
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 page = os.sysconf("SC_PAGESIZE")
 low = 0
+failure = "no smaller page tested"
 high = 524288 // page
 while high - low > 1:
     mid = (high + low) // 2
@@ -14,8 +15,12 @@ while high - low > 1:
                             stdout=subprocess.DEVNULL, timeout=60)
     if result.returncode == 0:
         high = mid
-    elif result.returncode in (2, -11, -10, -7, -6):
+    elif result.returncode == 2:
+        failure = "stack size rejected by pthread"
+        low = mid
+    elif result.returncode in (-11, -10, -7, -6):
+        failure = f"worker terminated by signal {-result.returncode}"
         low = mid
     else:
         raise SystemExit(f"unexpected worker status {result.returncode}")
-print(f"page_bytes={page} minimum_passing_bytes={high * page} previous_failure_bytes={low * page}")
+print(f"page_bytes={page} minimum_passing_bytes={high * page} previous_failure_bytes={low * page} ({failure})")

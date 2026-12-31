@@ -54,6 +54,9 @@ int main(int argc, char **argv) {
         assert(pthread_attr_destroy(&attr) == 0);
         printf("stack_bytes=%zu passed\n", stack);
     } else {
+        pthread_t threads[4];
+        for (size_t i = 0; i < 4; ++i) assert(pthread_create(&threads[i], NULL, check, NULL) == 0);
+        for (size_t i = 0; i < 4; ++i) assert(pthread_join(threads[i], NULL) == 0);
         assert(rsmt_warm_v1() == RSMT_VALID);
         assert(rsmt_warm_v1() == RSMT_VALID);
         assert(verify(NULL, 1) == RSMT_INVALID_ENCODING);
@@ -74,7 +77,6 @@ int main(int argc, char **argv) {
         proof[86] ^= 1;
         assert(verify(proof, length) == RSMT_INVALID_PROOF);
         proof[86] ^= 1;
-        pthread_t threads[4];
         for (size_t i = 0; i < 4; ++i) assert(pthread_create(&threads[i], NULL, check, NULL) == 0);
         for (size_t i = 0; i < 4; ++i) assert(pthread_join(threads[i], NULL) == 0);
         puts("C verifier checks passed");
