@@ -117,9 +117,9 @@ fn assign(
         .zip(LENGTHS)
         .map(|(n, size)| n * size)
         .sum();
-    if required > room.iter().sum() {
+    let Some(slack) = room.iter().sum::<usize>().checked_sub(required) else {
         return false;
-    }
+    };
     if kind == 2 {
         for (space, allocation) in room.iter().zip(counts) {
             allocation[2] = remaining[2].min(space / LENGTHS[2]);
@@ -132,6 +132,13 @@ fn assign(
     let low = remaining[kind].saturating_sub(later);
     let high = remaining[kind].min(room[bin] / size);
     for n in (low..=high).rev() {
+        let left = room[bin] - n * size;
+        if kind == 0 && !can_finish(left, slack, remaining[1]) {
+            continue;
+        }
+        if kind == 1 && left % 18 > slack {
+            continue;
+        }
         counts[bin][kind] = n;
         room[bin] -= n * size;
         remaining[kind] -= n;
@@ -147,4 +154,15 @@ fn assign(
         room[bin] += n * size;
     }
     false
+}
+
+// Once the shared count is fixed, every 35-row family contributes -1
+// modulo 18. Check the smallest such count for each possible remainder
+// before searching the other bins.
+fn can_finish(space: usize, slack: usize, two_blocks: usize) -> bool {
+    (0..=slack.min(17).min(space)).any(|unused| {
+        let used = space - unused;
+        let needed = (18 - used % 18) % 18;
+        needed <= two_blocks && needed * 35 <= used
+    })
 }

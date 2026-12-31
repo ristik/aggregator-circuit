@@ -160,6 +160,20 @@ fn whole_family_packing_and_renumbering() {
     tight.extend([two; 14]);
     tight.push(one);
     assert!(pack(&tight, &[512, 512]).is_some());
+
+    // Exactly full bins require a different allocation of shared families.
+    let mut exact = vec![shared; 2473];
+    exact.extend(vec![two; 3457]);
+    exact.extend(vec![one; 560]);
+    let plan = pack(&exact, &[65536; 4]).unwrap();
+    for instance in plan.instances {
+        let used = instance
+            .families()
+            .iter()
+            .map(|&i| exact[i].rows())
+            .sum::<usize>();
+        assert_eq!(used, instance.height());
+    }
 }
 
 // DebugConstraintBuilder numbers assertions in evaluation order. Distinguish
