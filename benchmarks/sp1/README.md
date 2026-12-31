@@ -2,7 +2,7 @@
 
 This experiment follows one changed RSMT shard across one or more rounds. See [measurements and choice of shape](../../docs/measurements.md#sp1-aggregation) and [the batching comparison](../../docs/measurements.md#batching-rounds). Run it on the machine intended to sustain one round every 1–2 seconds.
 
-The shard prover still runs natively. The guest runs this repository's revision-1 verifier, with SHA-256 [precompiles](https://docs.succinct.xyz/docs/sp1/optimizing-programs/precompiles). It also uses [SP1 proof aggregation](https://docs.succinct.xyz/docs/sp1/writing-programs/proof-aggregation) to verify a compressed proof of the previous checkpoint. The two Rust workspaces isolate the guest SHA patch and the host SDK from normal builds. Neither requires a remote proving account.
+The shard prover still runs natively. The guest runs this repository's revision-1 verifier, with SHA-256 [precompiles](https://docs.succinct.xyz/docs/sp1/optimizing-programs/precompiles). It also uses [SP1 proof aggregation](https://docs.succinct.xyz/docs/sp1/writing-programs/proof-aggregation) to verify a compressed proof of the previous checkpoint. The separate Rust workspaces isolate the guest SHA patches and the host SDK from normal builds. Local runs require no remote proving account.
 
 ## Build and run
 
