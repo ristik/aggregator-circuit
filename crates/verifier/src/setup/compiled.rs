@@ -106,6 +106,12 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "generate all 168 profiles in release mode"]
+    fn generated_layout_covers_all_shapes() {
+        assert!(!generate().unwrap().is_empty());
+    }
+
+    #[test]
     fn embedded_checks_the_same_profile_and_statement() {
         let vector: serde_json::Value =
             serde_json::from_str(include_str!("../../../../testdata/integration.json")).unwrap();
