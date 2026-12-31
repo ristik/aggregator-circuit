@@ -1,4 +1,5 @@
 use crate::{Digest, Envelope, Error, Op, Record, Row, Statement, leaf_value, limbs};
+use alloc::vec::Vec;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
@@ -35,7 +36,7 @@ fn node_message(depth: u8, region: Digest, left: Digest, right: Digest) -> [u8; 
 }
 
 fn bits(limb: u32) -> [u32; 16] {
-    std::array::from_fn(|i| (limb >> (15 - i)) & 1)
+    core::array::from_fn(|i| (limb >> (15 - i)) & 1)
 }
 
 fn advice(child: Record, depth: u8) -> ([u32; 16], [u32; 8]) {
@@ -45,7 +46,7 @@ fn advice(child: Record, depth: u8) -> ([u32; 16], [u32; 8]) {
     let diff = u32::from(delta) - u32::from(depth) - 1;
     (
         bits(limbs(region)[usize::from(depth / 16)]),
-        std::array::from_fn(|i| (diff >> i) & 1),
+        core::array::from_fn(|i| (diff >> i) & 1),
     )
 }
 

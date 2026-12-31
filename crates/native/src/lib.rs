@@ -1,5 +1,8 @@
+#![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+use alloc::{vec, vec::Vec};
 mod columns;
 mod trace;
 pub use columns::{Row, WIDTH};
@@ -186,7 +189,7 @@ impl Envelope {
 }
 
 pub fn limbs(bytes: Digest) -> [u32; 16] {
-    std::array::from_fn(|i| u16::from_be_bytes([bytes[2 * i], bytes[2 * i + 1]]) as u32)
+    core::array::from_fn(|i| u16::from_be_bytes([bytes[2 * i], bytes[2 * i + 1]]) as u32)
 }
 
 impl Statement {

@@ -12,6 +12,7 @@ Python (standard library only) model of the two tables and both buses of `docs/d
 | `flag_automaton.py`, `topology.py` | exhaustive searches over row kinds and over tree shapes |
 | `completeness.py` | edge cases and random rounds with real `Hash` rows and exact bus balance |
 | `dump_vectors.py` | rows, tuples and counts as JSON test vectors |
+| `history.py` | independent history encodings, list paths and network checkpoint vectors |
 
 ```
 python3 run_tests.py 5 200 8 80     # 2 minutes
@@ -21,4 +22,5 @@ python3 tree_forgeries.py
 python3 topology.py
 python3 completeness.py             # 1 minute
 python3 dump_vectors.py > vectors.json
+python3 history.py                  # writes ../testdata/history.json
 ```
