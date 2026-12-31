@@ -55,7 +55,7 @@ fn bytes(value: &Value) -> Result<&[u8], String> {
 }
 
 impl Block {
-    fn entry(&self, stub: bool) -> Result<Entry, String> {
+    fn entry(&self, stub: bool) -> Result<(Entry, Value), String> {
         let data = hex::decode(&self.certificate).map_err(|e| e.to_string())?;
         let mut input = data.as_slice();
         let uc: Value = ciborium::from_reader(&mut input).map_err(|e| e.to_string())?;
@@ -85,13 +85,16 @@ impl Block {
         if round != self.index || time != self.time || root != digest(&self.root)? {
             return Err("block disagrees with certificate round, root or time".into());
         }
-        Ok(Entry {
-            shard,
-            round,
-            previous,
-            root,
-            time,
-        })
+        Ok((
+            Entry {
+                shard,
+                round,
+                previous,
+                root,
+                time,
+            },
+            uc[1].clone(),
+        ))
     }
 
     fn proof(&self, tree: &mut SparseMerkleTree) -> Result<Vec<u8>, String> {
@@ -120,11 +123,11 @@ impl Block {
     }
 }
 
-fn replay(mut input: impl BufRead, stub: bool) -> Result<(), String> {
+fn replay(mut input: impl BufRead, stub: bool) -> Result<history::State, String> {
     let start = Instant::now();
     let mut tree = SparseMerkleTree::new();
     let mut chain: Option<Chain> = None;
-    let mut previous: Option<(Entry, Block)> = None;
+    let mut previous: Option<(Entry, Value, Block)> = None;
     let (mut empty, mut repeated, mut proof_bytes, mut export_bytes) = (0u64, 0u64, 0u64, 0u64);
     let mut line = String::new();
     loop {
@@ -133,7 +136,7 @@ fn replay(mut input: impl BufRead, stub: bool) -> Result<(), String> {
         if size == 0 {
             break;
         }
-        let position = previous.as_ref().map_or(0, |(_, b)| b.position + 1);
+        let position = previous.as_ref().map_or(0, |(_, _, b)| b.position + 1);
         let result = (|| -> Result<(), String> {
             if !line.ends_with('\n') {
                 return Err("incomplete export record".into());
@@ -142,13 +145,13 @@ fn replay(mut input: impl BufRead, stub: bool) -> Result<(), String> {
             if block.position != position {
                 return Err("missing or misplaced block".into());
             }
-            let entry = block.entry(stub)?;
+            let (entry, ir) = block.entry(stub)?;
             let chain = chain.get_or_insert_with(|| Chain::new(entry.shard));
             let old = chain.state();
-            if let Some((last, prior)) = &previous
+            if let Some((last, last_ir, prior)) = &previous
                 && entry.round == last.round
             {
-                if entry != *last || block.leaves != prior.leaves {
+                if entry != *last || ir != *last_ir || block.leaves != prior.leaves {
                     return Err("conflicting repeated round".into());
                 }
                 repeated += 1;
@@ -157,7 +160,7 @@ fn replay(mut input: impl BufRead, stub: bool) -> Result<(), String> {
                     || entry.round == 0
                     || previous
                         .as_ref()
-                        .is_some_and(|(last, _)| entry.round <= last.round)
+                        .is_some_and(|(last, _, _)| entry.round <= last.round)
                 {
                     return Err("wrong shard or non-increasing round".into());
                 }
@@ -181,7 +184,7 @@ fn replay(mut input: impl BufRead, stub: bool) -> Result<(), String> {
                     proof_bytes += proof.len() as u64;
                 }
             }
-            previous = Some((entry, block));
+            previous = Some((entry, ir, block));
             Ok(())
         })();
         result.map_err(|e| format!("block {position}: {e}"))?;
@@ -205,7 +208,7 @@ fn replay(mut input: impl BufRead, stub: bool) -> Result<(), String> {
         state.leaves as f64 / elapsed
     );
     println!("state={}", hex::encode(state.encode()));
-    Ok(())
+    Ok(state)
 }
 
 fn main() -> Result<(), String> {
@@ -221,5 +224,86 @@ fn main() -> Result<(), String> {
         return Err("usage: history [--stub] EXPORT".into());
     }
     let file = File::open(path).map_err(|e| e.to_string())?;
-    replay(BufReader::new(file), stub)
+    replay(BufReader::new(file), stub).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn vectors() -> serde_json::Value {
+        serde_json::from_str(include_str!("../../../testdata/history.json")).unwrap()
+    }
+
+    fn run(blocks: &[serde_json::Value]) -> Result<history::State, String> {
+        let mut input = String::new();
+        for b in blocks {
+            input.push_str(&b.to_string());
+            input.push('\n');
+        }
+        replay(input.as_bytes(), false)
+    }
+
+    #[test]
+    fn replay_from_empty() {
+        let data = vectors();
+        let blocks = data["blocks"].as_array().unwrap();
+        let state = run(blocks).unwrap();
+        let expected = data["entries"].as_array().unwrap().last().unwrap()["state"]
+            .as_str()
+            .unwrap();
+        assert_eq!(hex::encode(state.encode()), expected);
+        assert_eq!(state.count, 19);
+        assert_eq!(state.leaves, 37);
+    }
+
+    #[test]
+    fn rejects_changed_and_missing_data() {
+        let data = vectors();
+        let blocks = data["blocks"].as_array().unwrap();
+        let mut changed = blocks.clone();
+        changed[3]["leaves"][0][1] = json!("01".repeat(32));
+        assert!(run(&changed).unwrap_err().contains("replayed root"));
+        for (field, wrong) in [
+            ("time", json!(1)),
+            ("index", json!(3)),
+            ("root", json!("00".repeat(32))),
+        ] {
+            let mut changed = blocks.clone();
+            changed[3][field] = wrong;
+            assert!(
+                run(&changed)
+                    .unwrap_err()
+                    .contains("disagrees with certificate")
+            );
+        }
+        let mut changed = blocks.clone();
+        changed.remove(2);
+        assert!(run(&changed).is_err());
+        let mut changed = blocks.clone();
+        changed.remove(3);
+        for (i, b) in changed.iter_mut().enumerate() {
+            b["position"] = json!(i);
+        }
+        assert!(
+            run(&changed)
+                .unwrap_err()
+                .contains("previous root mismatch")
+        );
+        let mut changed = blocks.clone();
+        changed.swap(3, 4);
+        assert!(run(&changed).is_err());
+        let mut changed = blocks.clone();
+        changed[3] = blocks[0].clone();
+        changed[3]["position"] = json!(3);
+        assert!(run(&changed).unwrap_err().contains("non-increasing round"));
+        let mut changed = blocks.clone();
+        changed[1]["leaves"] = json!([]);
+        assert!(
+            run(&changed)
+                .unwrap_err()
+                .contains("conflicting repeated round")
+        );
+    }
 }
