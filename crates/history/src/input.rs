@@ -1,8 +1,7 @@
 //! What a verifier reads beside a checkpoint: the genesis file, a raw certificate and the JSON
 //! file with its path.
 use crate::{
-    Coverage, Digest, Entry, Genesis, NetworkPath, NetworkState, Path, Shard, State,
-    certificate_root,
+    Digest, Entry, Genesis, NetworkPath, NetworkState, Path, Shard, State, certificate_root,
 };
 use alloc::{borrow::ToOwned, format, string::String, string::ToString, vec::Vec};
 use ciborium::value::Value;
@@ -179,77 +178,154 @@ pub struct Proof {
     pub next: Option<Witness>,
 }
 
-impl Coverage {
+impl Proof {
+    /// Check all that does not depend on a certificate: the genesis, the shard state against the
+    /// verified network state, and the entries against the list of that state.
+    pub fn verify(&self, genesis: Digest, network: NetworkState) -> Result<VerifiedPath, String> {
+        let invalid = |reason: &str| format!("invalid path: {reason}");
+        if self.version != 1 {
+            return Err(invalid("unsupported version"));
+        }
+        let g = genesis_for(&self.genesis).map_err(|e| invalid(&e))?;
+        if g.digest() != genesis {
+            return Err(invalid("another genesis"));
+        }
+        let state = hex::decode(&self.state).map_err(|_| invalid("state is not hex"))?;
+        let state = State::decode(&state).map_err(|_| invalid("not a shard state"))?;
+        let start = g.start(state.shard).map_err(|_| invalid("no such shard"))?;
+        let siblings = hashes(&self.network).map_err(|e| invalid(&e))?;
+        if g.shards().len() as u64 != network.shards
+            || !(NetworkPath { siblings }).check(&state, &network)
+        {
+            return Err(invalid("the shard state is not in the checkpoint"));
+        }
+        let entry = |witness: &Witness| {
+            let (entry, path) = witness.decode().map_err(|e| invalid(&e))?;
+            if entry.shard != state.shard || !path.check(&entry, state.count, state.digest) {
+                return Err(invalid("an entry is not in the history"));
+            }
+            Ok((entry, path.index))
+        };
+        let preceding = self.preceding.as_ref().map(entry).transpose()?;
+        let next = self.next.as_ref().map(entry).transpose()?;
+        let shown = match (preceding, next) {
+            (None, None) => Shown::Nothing,
+            (Some((entry, index)), None) => Shown::Change {
+                entry,
+                first: index == 0,
+            },
+            (None, Some((next, 0))) => Shown::Interval {
+                after: start.round,
+                before: next.round,
+                root: start.root,
+                first: true,
+            },
+            (Some((entry, i)), Some((next, j))) if i.checked_add(1) == Some(j) => Shown::Interval {
+                after: entry.round,
+                before: next.round,
+                root: entry.root,
+                first: false,
+            },
+            _ => return Err(invalid("the entries do not enclose an interval")),
+        };
+        Ok(VerifiedPath {
+            genesis: g,
+            state,
+            shown,
+        })
+    }
+}
+
+/// What the entries of a path show about the rounds of a shard. `first`: no change is earlier.
+enum Shown {
+    Nothing,
+    Change {
+        entry: Entry,
+        first: bool,
+    },
+    /// No change between two rounds, both excluded, and the root there.
+    Interval {
+        after: u64,
+        before: u64,
+        root: Digest,
+        first: bool,
+    },
+}
+
+/// A path that belongs to a verified network state.
+pub struct VerifiedPath {
+    genesis: Genesis,
+    state: State,
+    shown: Shown,
+}
+
+/// What a verified history says about a certificate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Outcome {
+    /// The certificate is a change in the history.
+    Matched,
+    /// It left the root unchanged, and the history has this root and no change there.
+    Unchanged,
+    /// Its round is after the last change of the shard.
+    Pending,
+    /// The history says something else about its round.
+    Conflict,
+}
+
+impl Outcome {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Changed => "matched",
-            Self::Empty => "unchanged interval",
+            Self::Matched => "matched",
+            Self::Unchanged => "unchanged interval",
             Self::Pending => "pending",
-            Self::NotOnChain => "not on chain",
+            Self::Conflict => "conflict",
         }
     }
 }
 
-impl Proof {
-    /// Whether the certificate may have the null or empty root of an initial record: the list
-    /// proves the first change, not which empty records preceded it. The wallet authenticates
-    /// the certificate and its original encoding.
-    fn initial(&self) -> bool {
-        self.preceding.as_ref().is_none_or(|w| w.index == 0)
+impl VerifiedPath {
+    /// Read a raw certificate of the network and partition of the genesis and compare it.
+    pub fn check_certificate(&self, data: &[u8]) -> Result<Outcome, String> {
+        // Only the initial record and its repeats may have a null or empty root. They cannot be
+        // later than the first change. The list does not prove which empty records came before.
+        let initial = match self.shown {
+            Shown::Nothing => true,
+            Shown::Change { first, .. } | Shown::Interval { first, .. } => first,
+        };
+        let identity = (self.genesis.network, self.genesis.partition);
+        self.compare(&certificate(data, Some(identity), initial, None)?.0)
     }
 
-    /// Read a raw certificate of the network and partition of this path and check it.
-    pub fn check_certificate(
-        &self,
-        data: &[u8],
-        genesis: Digest,
-        network: NetworkState,
-    ) -> Result<Coverage, String> {
-        self.check(genesis, network, || {
-            let identity = (self.genesis.0, self.genesis.1);
-            Ok(certificate(data, Some(identity), self.initial(), None)?.0)
-        })
-    }
-
-    /// Check the entry that `read` returns against a verified network state. `read` is called
-    /// once the genesis of the path is known to be the given one.
-    pub fn check(
-        &self,
-        genesis: Digest,
-        network: NetworkState,
-        read: impl FnOnce() -> Result<Entry, String>,
-    ) -> Result<Coverage, String> {
-        if self.version != 1 {
-            return Err("unsupported path version".into());
-        }
-        let g = genesis_for(&self.genesis)?;
-        if g.digest() != genesis {
-            return Err("wrong genesis digest".into());
-        }
-        let state = State::decode(&hex::decode(&self.state).map_err(|_| "invalid state hex")?)
-            .map_err(|_| "invalid shard state")?;
-        if g.shards().len() as u64 != network.shards || !g.shards().contains(&state.shard) {
-            return Err("shard scheme disagrees with genesis".into());
-        }
-        let preceding = self.preceding.as_ref().map(Witness::decode).transpose()?;
-        let next = self.next.as_ref().map(Witness::decode).transpose()?;
-        let entry = read()?;
-        if entry.shard != state.shard {
+    /// Compare the fields of a certificate that the history covers. An error is a refusal and
+    /// says nothing about the certificate's place in the history.
+    pub fn compare(&self, certificate: &Entry) -> Result<Outcome, String> {
+        if self.genesis.start(certificate.shard).is_err() {
             return Err("wrong certificate shard".into());
         }
-        let path = NetworkPath {
-            siblings: hashes(&self.network)?,
-        };
-        let coverage = path.check_certificate(
-            &network,
-            &state,
-            &entry,
-            preceding.as_ref().map(|(entry, path)| (entry, path)),
-            next.as_ref().map(|(entry, path)| (entry, path)),
-        );
-        match coverage {
-            Coverage::NotOnChain => Err("certificate or path does not match the checkpoint".into()),
-            _ => Ok(coverage),
+        if certificate.round == 0 {
+            return Err("the history starts after round 0".into());
         }
+        if certificate.shard != self.state.shard {
+            return Err("invalid path: of another shard".into());
+        }
+        if certificate.round > self.state.round {
+            return Ok(Outcome::Pending);
+        }
+        let (agrees, outcome) = match &self.shown {
+            Shown::Change { entry, .. } if entry.round == certificate.round => {
+                (entry == certificate, Outcome::Matched)
+            }
+            Shown::Interval {
+                after,
+                before,
+                root,
+                ..
+            } if *after < certificate.round && certificate.round < *before => (
+                certificate.previous == *root && certificate.root == *root,
+                Outcome::Unchanged,
+            ),
+            _ => return Err("invalid path: nothing about the round of the certificate".into()),
+        };
+        Ok(if agrees { outcome } else { Outcome::Conflict })
     }
 }

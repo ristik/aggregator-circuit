@@ -6,7 +6,7 @@
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
-pub use history::Coverage;
+pub use history::input::Outcome;
 use history::input::Proof;
 use history::{Digest, Genesis, NetworkState, State};
 use join::{Anchors, Release, check_network};
@@ -49,13 +49,14 @@ pub fn verify_checkpoint(genesis: &Genesis, object: &[u8]) -> Result<Checkpoint,
     })
 }
 
-/// Check a raw certificate with its path file against a checkpoint. The result is never
-/// `NotOnChain`, which is a refusal here. The caller authenticates the certificate itself.
+/// Check a raw certificate with its path file against a checkpoint. A reason that begins with
+/// `invalid path: ` is about the path alone. The caller authenticates the certificate itself.
 pub fn check_certificate(
     checkpoint: &Checkpoint,
     certificate: &[u8],
     path: &[u8],
-) -> Result<Coverage, String> {
+) -> Result<Outcome, String> {
     let path: Proof = serde_json::from_slice(path).map_err(|e| format!("invalid path: {e}"))?;
-    path.check_certificate(certificate, checkpoint.genesis, checkpoint.network())
+    path.verify(checkpoint.genesis, checkpoint.network())?
+        .check_certificate(certificate)
 }

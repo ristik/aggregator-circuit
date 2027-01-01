@@ -186,8 +186,10 @@ jobs:
       - run: cargo rustc --locked --profile wasm -p checkpoint-verifier --crate-type cdylib --target wasm32-unknown-unknown
       - run: cargo build --locked --release -p history
         working-directory: .
-      # Without target-cpu: the verifier must work on any x86-64 processor.
       - run: cargo build --locked --release -p checkpoint
+        env:
+          # As in join-build, for the prover. The WebAssembly file has no such setting.
+          RUSTFLAGS: -C target-cpu=x86-64-v3
       - name: Compare the program and the WebAssembly file
         run: node --test verifier/tests/compare.test.mjs
       - name: Audit tokens with the published SDK

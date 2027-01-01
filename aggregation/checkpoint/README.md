@@ -20,9 +20,9 @@ checkpoint=aggregation/target/release/checkpoint
 
 `check` needs the genesis file and the object. The release is part of the program: the manifest `unicity-join-v2` with the pin `abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829`. Obtain the genesis file independently, or compare the printed genesis digest with one you trust.
 
-`certificate` checks the object in the same way and then one raw certificate with its path. The [verifier](../verifier/README.md) has the outcomes and the same two checks as WebAssembly.
+`certificate` checks the object in the same way and then one raw certificate with its path. The [verifier](../verifier/README.md) has the outcomes, the exit codes and the same two checks as WebAssembly.
 
-`prove` and `check` print the end state of every shard, the genesis digest and the network state, in the same lines as the history checker (`state=`, `genesis=`, `network=`). A refusal goes to standard error with exit code 1.
+`prove` and `check` print the end state of every shard, the genesis digest and the network state, in the same lines as the history checker (`state=`, `genesis=`, `network=`). A refusal goes to standard error with exit code 1. `certificate` ends with exit code 2 if the certificate conflicts with the checkpoint.
 
 ## How it works
 
