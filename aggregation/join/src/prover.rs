@@ -3,7 +3,10 @@
 use crate::DIGEST;
 use crate::circuit::{Builder, Outer, Prepared, key_of, outer_config};
 use crate::node::{Host, Input, Join, MergeLeaf, Template, list_digest};
-use crate::profile::{Key, Layout, MAX_SHARDS, Profile, Statement, check_specification, context};
+use crate::profile::{
+    END, KIND, KIND_SHARDS, Key, Layout, MAX_SHARDS, Profile, Statement, check_specification,
+    context,
+};
 use crate::release::{
     HistoryObject, HistoryRole, Manifest, NetworkObject, NetworkRole, Release, describe,
 };
@@ -12,7 +15,7 @@ use crate::{Challenge, F};
 use history::{Genesis, State};
 use p3_circuit::ExprId;
 use p3_circuit_prover::{BatchStarkProof, CircuitVerifier};
-use p3_field::PrimeCharacteristicRing;
+use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_recursion::artifact::{ArtifactLimits, PortableArtifactExport};
 use span::adapter;
 
@@ -266,6 +269,20 @@ impl Prover {
             Ok(leaf)
         };
         (0..).zip(histories).map(step).collect()
+    }
+
+    /// The list of changed shards with `history` as one more entry, by a merge leaf and, unless
+    /// it is the first entry, a join.
+    pub fn append(&self, list: Option<&Proof>, history: &Proof) -> Result<Proof, String> {
+        let Some(list) = list else {
+            return self.merge_leaf(history, 0, ZERO);
+        };
+        let end = list.statement.elements();
+        if end[KIND] != F::from_u32(KIND_SHARDS) {
+            return Err("not a part of the list of changed shards".into());
+        }
+        let (position, digest) = (end[END].as_canonical_u32(), list_digest(&list.statement));
+        self.join(list, &self.merge_leaf(history, position, digest)?)
     }
 
     pub(crate) fn encode(&self, proof: &Proof) -> Result<Vec<u8>, String> {

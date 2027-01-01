@@ -9,14 +9,16 @@ use crate::profile::{
     KIND_CHANGES, Key, Layout, MAX_PROOF_BYTES, MAX_SEGMENT, MAX_SHARDS, MAX_WEIGHT, Profile,
     Statement, check_specification, context, list_step,
 };
+use crate::prover::{Proof, Role};
 use crate::{DIGEST, F};
 use history::{Genesis, NETWORK_BYTES, Network, NetworkState, Shard, State};
 use p3_circuit_prover::CircuitVerifier;
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_recursion::artifact::{
     ArtifactLimits, CanonicalStatement, ExpectedVerifierArtifact, PortableArtifactExport,
-    PortableArtifactImport, TypedArtifactVerifier,
+    PortableArtifactImport, TypedArtifactVerifier, VerifiedArtifactProof,
 };
+use p3_recursion::prepared::TrustedPreparedInput;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -117,13 +119,16 @@ impl Pinned {
 
     /// The proof is valid under the pinned circuit and states the digest `stated`.
     pub fn check(&self, proof: &[u8], stated: &Key) -> Result<(), String> {
+        self.import(proof, stated).map(|_| ())
+    }
+
+    fn import(&self, proof: &[u8], stated: &Key) -> Result<VerifiedArtifactProof<Outer>, String> {
         let bytes = stated
             .iter()
             .flat_map(|v| v.as_canonical_u32().to_le_bytes())
             .collect::<Vec<_>>();
         self.verifier
             .import_proof(proof, CanonicalStatement::new(&bytes, stated.len()))
-            .map(|_| ())
             .map_err(|e| format!("proof: {e:?}"))
     }
 }
@@ -531,6 +536,11 @@ impl Anchors {
         &self.states
     }
 
+    fn start(&self, shard: Shard) -> Result<&State, String> {
+        let start = self.states.iter().find(|s| s.shard == shard);
+        start.ok_or("no such shard in the scheme".into())
+    }
+
     fn context(&self, release: &Release, genesis: &Genesis) -> Result<Key, String> {
         if genesis.digest() != self.genesis {
             return Err("anchors of another genesis".into());
@@ -586,6 +596,29 @@ fn listed(start: &State, end: &State) -> Result<Vec<F>, String> {
     Ok(elements)
 }
 
+/// The proof of an object that passed its final check.
+struct Checked {
+    role: Role,
+    proof: VerifiedArtifactProof<Outer>,
+    statement: Statement,
+}
+
+impl Checked {
+    /// The proof in the form in which the prover takes it as a child.
+    fn into_proof(self) -> Result<Proof, String> {
+        let TrustedPreparedInput::BatchStark { proof, .. } = self.proof.as_input() else {
+            return Err("a proof of the release is a batch proof".into());
+        };
+        // The library lends the proof and has no copy of it but through its serialization.
+        let bytes = postcard::to_allocvec(proof).map_err(|e| format!("proof copy: {e}"))?;
+        Ok(Proof {
+            role: self.role,
+            proof: postcard::from_bytes(&bytes).map_err(|e| format!("proof copy: {e}"))?,
+            statement: self.statement,
+        })
+    }
+}
+
 /// A span of changes of one shard from `start`, in the segment of `anchors`. Not a final
 /// check by itself: the caller must have authenticated `start` and that its shard belongs to
 /// the scheme. `check_history` takes the start from the anchors.
@@ -596,19 +629,29 @@ pub fn check_span(
     start: &State,
     object: &[u8],
 ) -> Result<State, String> {
+    read_span(release, genesis, anchors, start, object).map(|(end, _)| end)
+}
+
+fn read_span(
+    release: &Release,
+    genesis: &Genesis,
+    anchors: &Anchors,
+    start: &State,
+    object: &[u8],
+) -> Result<(State, Option<Checked>), String> {
     let context = anchors.context(release, genesis)?;
     let object = HistoryObject::decode(object)?;
     let end = with_suffix(start.shard, &object.end)?;
-    let pinned = match object.role {
+    let (role, pinned) = match object.role {
         HistoryRole::Unchanged => {
             return if end == *start {
-                Ok(end)
+                Ok((end, None))
             } else {
                 Err("no proof, but the end state is not the start state".into())
             };
         }
-        HistoryRole::Wrap(layout) => release.wrap(layout),
-        HistoryRole::Join => &release.join,
+        HistoryRole::Wrap(layout) => (Role::Wrap(layout), release.wrap(layout)),
+        HistoryRole::Join => (Role::Join, &release.join),
     };
     // What the circuits enforce, refused here before the proof is read: a wrap weighs 1 and
     // a join at least 2.
@@ -620,8 +663,13 @@ pub fn check_span(
     }
     let vector = span::public_values(*start, end).map_err(|e| format!("states: {e:?}"))?;
     let statement = Statement::changes(&vector, context, release.key(), object.weight)?;
-    pinned.check(&object.proof, &statement.digest())?;
-    Ok(end)
+    let proof = pinned.import(&object.proof, &statement.digest())?;
+    let checked = Checked {
+        role,
+        proof,
+        statement,
+    };
+    Ok((end, Some(checked)))
 }
 
 /// Final check of one shard's history since the anchor state of the segment.
@@ -632,12 +680,20 @@ pub fn check_history(
     shard: Shard,
     object: &[u8],
 ) -> Result<State, String> {
-    let start = anchors
-        .states
-        .iter()
-        .find(|s| s.shard == shard)
-        .ok_or("no such shard in the scheme")?;
-    check_span(release, genesis, anchors, start, object)
+    check_span(release, genesis, anchors, anchors.start(shard)?, object)
+}
+
+/// `check_history` for a prover that goes on from the object: also returns its proof, which
+/// the join takes as its left part. There is none if nothing changed.
+pub fn resume_history(
+    release: &Release,
+    genesis: &Genesis,
+    anchors: &Anchors,
+    shard: Shard,
+    object: &[u8],
+) -> Result<(State, Option<Proof>), String> {
+    let (end, checked) = read_span(release, genesis, anchors, anchors.start(shard)?, object)?;
+    Ok((end, checked.map(Checked::into_proof).transpose()?))
 }
 
 /// Final check of a network checkpoint: one end state per shard of the scheme. A shard whose
@@ -649,6 +705,27 @@ pub fn check_network(
     anchors: &Anchors,
     object: &[u8],
 ) -> Result<Checkpoint, String> {
+    read_network(release, genesis, anchors, object).map(|(checkpoint, _)| checkpoint)
+}
+
+/// `check_network` for a prover that goes on from the object: also returns its proof, the
+/// list of the shards that changed, for `Prover::append`. There is none if nothing changed.
+pub fn resume_network(
+    release: &Release,
+    genesis: &Genesis,
+    anchors: &Anchors,
+    object: &[u8],
+) -> Result<(Checkpoint, Option<Proof>), String> {
+    let (checkpoint, checked) = read_network(release, genesis, anchors, object)?;
+    Ok((checkpoint, checked.map(Checked::into_proof).transpose()?))
+}
+
+fn read_network(
+    release: &Release,
+    genesis: &Genesis,
+    anchors: &Anchors,
+    object: &[u8],
+) -> Result<(Checkpoint, Option<Checked>), String> {
     let context = anchors.context(release, genesis)?;
     let object = NetworkObject::decode(object, anchors.states.len())?;
     let mut ends = Vec::with_capacity(anchors.states.len());
@@ -667,11 +744,12 @@ pub fn check_network(
     }
     let pinned = match (changed, object.role) {
         (0, NetworkRole::Unchanged) => None,
-        (1, NetworkRole::MergeLeaf) => Some(&release.merge_leaf),
-        (2.., NetworkRole::Join) => Some(&release.join),
+        (1, NetworkRole::MergeLeaf) => Some((Role::MergeLeaf, &release.merge_leaf)),
+        (2.., NetworkRole::Join) => Some((Role::Join, &release.join)),
         _ => return Err("the role does not fit the number of changed shards".into()),
     };
-    if let Some(pinned) = pinned {
+    let mut checked = None;
+    if let Some((role, pinned)) = pinned {
         // Each changed shard weighs at least 2: one wrap and its merge leaf.
         if object.weight < 2 * changed {
             return Err("the weight is below two per changed shard".into());
@@ -683,15 +761,21 @@ pub fn check_network(
             release.key(),
             object.weight,
         )?;
-        pinned.check(&object.proof, &statement.digest())?;
+        let proof = pinned.import(&object.proof, &statement.digest())?;
+        checked = Some(Checked {
+            role,
+            proof,
+            statement,
+        });
     }
     let network = Network::new(genesis, &ends).map_err(|e| format!("network: {e:?}"))?;
-    Ok(Checkpoint {
+    let checkpoint = Checkpoint {
         genesis: anchors.genesis,
         segment: anchors.segment,
         ends,
         network: network.state(),
-    })
+    };
+    Ok((checkpoint, checked))
 }
 
 /// One segment of the trusted schedule.

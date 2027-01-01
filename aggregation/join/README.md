@@ -6,7 +6,9 @@ One proof of about 0.52 MB for one segment of a history: at most 2^29 wraps for 
 
 ## Use
 
-`Prover` builds the five circuits and makes proofs: `wrap`, `join`, `merge_leaf` and the final objects. A verifier needs none of this. It loads a `Release` from the manifest and its pin, and brings the genesis and the `Anchors`, the states in which the segment starts:
+`Prover` builds the five circuits and makes proofs: `wrap`, `join`, `merge_leaf` and the final objects. `resume_history` and `resume_network` check a finished object and return its proof, so that a prover can go on from it. The [checkpoint program](../checkpoint/README.md) runs all steps.
+
+A verifier needs none of this. It loads a `Release` from the manifest and its pin, and brings the genesis and the `Anchors`, the states in which the segment starts:
 
 - `check_history` takes the history object of one shard and returns its end `State`.
 - `check_network` takes a network object and returns a `Checkpoint` with the end states of all shards. Only a successful check makes one.

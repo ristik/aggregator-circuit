@@ -1,5 +1,5 @@
 use crate::columns::{Row, WIDTH};
-use crate::hash_air::{self, Block, Family, Packing};
+use crate::hash_air::{self, Block, Family, Instance, Packing};
 use crate::tree_air::{self, END, I, J, SEQ, TAG, TIME};
 use crate::{Error, F, PUBLIC_WIDTH, SHAPES, Shape};
 use history::{Digest, Entry, Shard, State};
@@ -118,6 +118,31 @@ impl Input {
         witness.trees(self)?;
         Ok((end, witness.assemble_in(shapes, self.start, end)?))
     }
+}
+
+/// How many of the changes that follow `start`, from the first on, go into one proof. It
+/// counts rows and places messages as `prove` does, and makes no proof. `Capacity` if the
+/// first change alone fits no layout.
+pub fn longest(start: State, peaks: &[Digest], changes: &[(Entry, &[u8])]) -> Result<usize, Error> {
+    let fits = |n| {
+        let input = Input::new(start, peaks, &changes[..n])?;
+        let mut witness = Witness::default();
+        witness.history(&input);
+        witness.trees(&input)?;
+        witness.place(&SHAPES).map(|_| ())
+    };
+    fits(changes.len().min(1))?;
+    // `low` changes fit. `high` do not, or are more than there are.
+    let (mut low, mut high) = (1, changes.len() + 1);
+    while low + 1 < high {
+        let middle = (2 * low).min(low.midpoint(high));
+        match fits(middle) {
+            Ok(()) => low = middle,
+            Err(Error::Capacity) => high = middle,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(low)
 }
 
 /// Count the operations of a tree proof before it is decoded into memory. At most
@@ -471,6 +496,19 @@ impl Witness {
         Ok(())
     }
 
+    /// The first of `shapes` that fits, with the place of every message.
+    fn place(&self, shapes: &[Shape]) -> Result<(Shape, Vec<Instance>, Vec<u32>), Error> {
+        let used = self.rows.len().max(self.tree.len());
+        shapes
+            .iter()
+            .filter(|shape| used <= 1 << shape.0)
+            .find_map(|&shape| {
+                let (instances, mids) = hash_air::pack(&self.families, 1 << shape.0, shape.1)?;
+                Some((shape, instances, mids))
+            })
+            .ok_or(Error::Capacity)
+    }
+
     #[cfg(test)]
     pub fn assemble(self, start: State, end: State) -> Result<Filled, Error> {
         self.assemble_in(&SHAPES, start, end)
@@ -479,15 +517,7 @@ impl Witness {
     /// Choose the first of `shapes` that fits, number the messages and pad.
     pub fn assemble_in(self, shapes: &[Shape], start: State, end: State) -> Result<Filled, Error> {
         let public = public_values(start, end)?.to_vec();
-        let used = self.rows.len().max(self.tree.len());
-        let (shape, instances, mids) = shapes
-            .iter()
-            .filter(|shape| used <= 1 << shape.0)
-            .find_map(|&shape| {
-                let (instances, mids) = hash_air::pack(&self.families, 1 << shape.0, shape.1)?;
-                Some((shape, instances, mids))
-            })
-            .ok_or(Error::Capacity)?;
+        let (shape, instances, mids) = self.place(shapes)?;
         let height = 1 << shape.0;
         let number = |id: u32| {
             if id == 0 { 0 } else { mids[id as usize - 1] }
