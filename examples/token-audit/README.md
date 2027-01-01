@@ -28,11 +28,19 @@ Each certificate gets one line. The certificates are those of the mint and of ev
 | `matched` | The certificate is a change in the checkpoint's history. |
 | `unchanged interval` | It left the root unchanged, and the history has that root there. |
 | `pending` | Its round is after the last change in the checkpoint. Only a later checkpoint can cover it. |
+| `conflict` | The path is valid, and the history says something else about this round. |
+| `invalid path` | The path file is damaged or not about this round, with the verifier's reason. Nothing is known about the certificate. Get another path. |
 | `missing path` | There is no path file. Nothing was checked. |
-| `mismatch` | Certificate, path and checkpoint do not fit together, with the verifier's reason. A damaged path gives the same outcome, so get a valid one before concluding anything. |
 | `outside` | The certificate names another network, partition or shard than the checkpoint. |
 
-The last line counts them. The exit code is 0 if every certificate is `matched` or `unchanged interval`, 1 if one is not, and 2 if the SDK refuses the token, the object is refused or a file cannot be read.
+The last line counts them. The exit codes are those of the checkpoint program, and one more:
+
+- 0: every certificate is `matched` or `unchanged interval`.
+- 1: the SDK refuses the token, the verifier refuses the object or a certificate, or a file cannot be read.
+- 2: at least one certificate is in `conflict`.
+- 3: no conflict, but not every certificate is covered.
+
+Here the SDK has checked the signatures of the certificate, so a `conflict` shows that a quorum of the trust base signed a record that is not in the checkpoint's history. It does not show which side is right: the checkpoint itself carries no signatures. See [what an outcome means](../../aggregation/verifier/README.md#what-an-outcome-means).
 
 The example accepts every token type, since who may issue a token is a question for the application. It reads payment data that is the SDK's list of assets and nothing else. An application passes its own decoder and issuance verifiers in `verificationContext`.
 
@@ -42,4 +50,4 @@ The SDK does not keep the bytes of a certificate it has read, and has no functio
 
 ## Test
 
-`npm run check` checks the types. `npm test` needs the two release programs and the WebAssembly file, as in the [verifier's tests](../../aggregation/verifier/README.md#tests). It makes a network with a root key of its own, mints, moves and splits tokens with the SDK, proves the checkpoint and runs the program: a token that is covered, a transfer after the checkpoint, a transfer in a second history signed by the same root, a certificate of another shard, a missing path, a wrong path, a changed token and a wrong object. It uses no public network.
+`npm run check` checks the types. `npm test` needs the two release programs and the WebAssembly file, as in the [verifier's tests](../../aggregation/verifier/README.md#tests). It makes a network with a root key of its own, mints, moves and splits tokens with the SDK, proves the checkpoint and runs the program: a token that is covered, a transfer after the checkpoint, a second transfer of the same token state signed by the same root, a certificate of another shard, a missing path, a wrong path, a changed token and a wrong object. It uses no public network.

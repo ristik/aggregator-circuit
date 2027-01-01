@@ -113,18 +113,18 @@ before(async () => {
   }
 });
 
-function audit(token: string, { paths = "paths", object = files(directory).object, status = 1 } = {}): string[] {
+function audit(token: string, { paths = "paths", object = files(directory).object, status = 3 } = {}): string[] {
   const at = (name: string) => join(directory, name);
   const { genesis } = files(directory);
   const inputs = [at(token), at("trust-base.cbor"), genesis, object, WASM, at(paths)];
   const run = spawnSync(process.execPath, [join(import.meta.dirname, "audit.ts"), ...inputs], { encoding: "utf8" });
   assert.equal(run.status, status, run.stderr);
-  return (status === 2 ? run.stderr : run.stdout).trimEnd().split("\n");
+  return (status === 1 ? run.stderr : run.stdout).trimEnd().split("\n");
 }
 
-const summary = (matched: number, unchanged: number, pending: number, missing: number, mismatch: number, outside: number) =>
-  `matched: ${matched}, unchanged interval: ${unchanged}, pending: ${pending}, missing path: ${missing}, ` +
-  `mismatch: ${mismatch}, outside: ${outside}`;
+const summary = (matched: number, unchanged: number, pending: number, conflict: number, invalid: number, missing: number, outside: number) =>
+  `matched: ${matched}, unchanged interval: ${unchanged}, pending: ${pending}, conflict: ${conflict}, ` +
+  `invalid path: ${invalid}, missing path: ${missing}, outside: ${outside}`;
 
 test("a token whose certificates are all in the checkpoint", () => {
   const lines = audit("covered", { status: 0 });
@@ -134,29 +134,26 @@ test("a token whose certificates are all in the checkpoint", () => {
     "source of token: transfer 2: shard=80 round=5 matched",
     "token: mint: shard=80 round=6 matched",
     "token: transfer 1: shard=80 round=7 matched",
-    summary(4, 1, 0, 0, 0, 0),
+    summary(4, 1, 0, 0, 0, 0, 0),
   ]);
 });
 
 test("a certificate after the checkpoint is pending", () => {
   const lines = audit("pending");
   assert.equal(lines.at(-2), "token: transfer 2: shard=80 round=8 pending");
-  assert.equal(lines.at(-1), summary(4, 1, 1, 0, 0, 0));
+  assert.equal(lines.at(-1), summary(4, 1, 1, 0, 0, 0, 0));
 });
 
-test("a certificate that contradicts the checkpoint is a mismatch", () => {
-  const lines = audit("conflict");
-  assert.equal(
-    lines.at(-2),
-    "token: transfer 1: shard=80 round=7 mismatch (certificate or path does not match the checkpoint)",
-  );
-  assert.equal(lines.at(-1), summary(3, 1, 0, 0, 1, 0));
+test("another transfer of the same token state, signed by the same root, is a conflict", () => {
+  const lines = audit("conflict", { status: 2 });
+  assert.equal(lines.at(-2), "token: transfer 1: shard=80 round=7 conflict");
+  assert.equal(lines.at(-1), summary(3, 1, 0, 1, 0, 0, 0));
 });
 
 test("a certificate of another shard is not skipped", () => {
   const lines = audit("outside");
   assert.match(lines.at(-2)!, /^token: transfer 1: shard=(40|c0) round=7 outside \(/);
-  assert.equal(lines.at(-1), summary(3, 1, 0, 0, 0, 1));
+  assert.equal(lines.at(-1), summary(3, 1, 0, 0, 0, 0, 1));
 });
 
 test("a missing path and a wrong path stay apart", () => {
@@ -166,14 +163,18 @@ test("a missing path and a wrong path stay apart", () => {
   copyFileSync(join(paths, "80-5.json"), join(paths, "80-6.json"));
   const lines = audit("covered", { paths: "paths-changed" });
   assert.equal(lines.at(-5), "source of token: transfer 1: shard=80 round=4 missing path");
-  assert.equal(lines.at(-1), summary(3, 0, 0, 1, 1, 0));
+  assert.equal(
+    lines.at(-3),
+    "token: mint: shard=80 round=6 invalid path (nothing about the round of the certificate)",
+  );
+  assert.equal(lines.at(-1), summary(3, 0, 0, 0, 1, 1, 0));
 });
 
 test("nothing is audited for a token or an object that is refused", async () => {
   const bytes = Buffer.from(tokens.covered.toCBOR());
   bytes[bytes.length - 1] ^= 1;
   writeFileSync(join(directory, "changed"), bytes);
-  assert.match(audit("changed", { status: 2 })[0], /^refused: the SDK refuses the token: /);
+  assert.match(audit("changed", { status: 1 })[0], /^refused: the SDK refuses the token: /);
   const object = files(directory).genesis;
-  assert.deepEqual(audit("covered", { object, status: 2 }), ["refused: object: another kind or version"]);
+  assert.deepEqual(audit("covered", { object, status: 1 }), ["refused: object: another kind or version"]);
 });

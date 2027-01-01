@@ -20,7 +20,7 @@ import { VerificationContext } from "@unicitylabs/state-transition-sdk/lib/trans
 import { VerificationStatus } from "@unicitylabs/state-transition-sdk/lib/verification/VerificationStatus.js";
 import { Refused, verifyCheckpoint } from "../../aggregation/verifier/verifier.js";
 
-const OUTCOMES = ["matched", "unchanged interval", "pending", "missing path", "mismatch", "outside"] as const;
+const OUTCOMES = ["matched", "unchanged interval", "pending", "conflict", "invalid path", "missing path", "outside"] as const;
 type Outcome = (typeof OUTCOMES)[number];
 
 /** The parts of the genesis file that say which certificates belong to the checkpoint. */
@@ -68,7 +68,8 @@ function readPath(directory: string, name: string): Uint8Array | null {
   }
 }
 
-async function audit(files: string[]): Promise<boolean> {
+/** Returns the exit code. */
+async function audit(files: string[]): Promise<number> {
   const [tokenFile, trustBaseFile, genesisFile, objectFile, wasmFile] = files.slice(0, 5).map((f) => readFileSync(f));
   const paths = files[5];
 
@@ -101,8 +102,10 @@ async function audit(files: string[]): Promise<boolean> {
       try {
         return [checkpoint.checkCertificate(certificate.toCBOR(), path)];
       } catch (error) {
-        if (error instanceof Refused) return ["mismatch", error.message];
-        throw error;
+        const invalid = "invalid path: ";
+        if (!(error instanceof Refused)) throw error;
+        if (error.message.startsWith(invalid)) return ["invalid path", error.message.slice(invalid.length)];
+        throw new Error(`${name}: ${error.message}`);
       }
     };
     const [outcome, reason] = check();
@@ -110,19 +113,21 @@ async function audit(files: string[]): Promise<boolean> {
     console.log(`${name}: shard=${shard} round=${round} ${outcome}${reason ? ` (${reason})` : ""}`);
   }
   console.log([...counts].map(([outcome, count]) => `${outcome}: ${count}`).join(", "));
-  return counts.get("matched")! + counts.get("unchanged interval")! === [...counts.values()].reduce((a, b) => a + b);
+  if (counts.get("conflict")! > 0) return 2;
+  const covered = counts.get("matched")! + counts.get("unchanged interval")!;
+  return covered === [...counts.values()].reduce((a, b) => a + b) ? 0 : 3;
 }
 
 if (import.meta.main) {
   const files = process.argv.slice(2);
   if (files.length !== 6) {
     console.error("usage: node audit.ts TOKEN TRUST_BASE GENESIS OBJECT WASM PATHS_DIRECTORY");
-    process.exit(2);
+    process.exit(1);
   }
   try {
-    process.exitCode = (await audit(files)) ? 0 : 1;
+    process.exitCode = await audit(files);
   } catch (error) {
     console.error(`refused: ${error instanceof Error ? error.message : error}`);
-    process.exitCode = 2;
+    process.exitCode = 1;
   }
 }
