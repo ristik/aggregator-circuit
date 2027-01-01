@@ -92,12 +92,55 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install
-      - run: cargo fmt --check
+      - run: cargo fmt --all --check
       - run: |
           python3 model/spans.py
           git diff --exit-code -- testdata/spans.json
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked -- ${{ matrix.tests }}
+  join-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: aggregation
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install
+      - run: python3 join/model/verify_outer.py join/testdata/vectors
+      - run: cargo clippy --locked -p join --all-targets -- -D warnings
+      - name: Build the tests
+        run: |
+          cargo test --locked -p join --lib --no-run --message-format=json > build.json
+          cp "$(jq -r 'select(.profile.test and .executable != null) | .executable' build.json)" join-tests
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: join-tests
+          path: aggregation/join-tests
+          retention-days: 1
+  join:
+    needs: join-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each test holds the circuits in memory, so they run one at a time.
+        tests:
+          - "tests::chain tests::objects tests::operands tests::vectors"
+          - "tests::wrap tests::network"
+          - "tests::join"
+          - "tests::segments"
+    defaults:
+      run:
+        working-directory: aggregation/join
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: join-tests
+          path: aggregation/join/target
+      - run: |
+          chmod +x target/join-tests
+          target/join-tests --test-threads=1 ${{ matrix.tests }}
   c-interface:
     strategy:
       matrix:

@@ -6,11 +6,11 @@ mod model;
 mod omit;
 mod recombine;
 mod refusals;
-mod shard;
 mod spans;
 mod symbolic;
 
 use crate::proof::{Circuit, Table};
+use crate::shard;
 use crate::trace::{Filled, Input, Witness};
 use crate::{F, State, columns::Row, columns::WIDTH, tree_air};
 use history::Shard;
@@ -20,6 +20,11 @@ const ROOT: &[u8] = &[0x80];
 
 fn shard(id: &[u8]) -> Shard {
     Shard::from_bytes(id).unwrap()
+}
+
+fn input(steps: &[shard::Step]) -> Input {
+    let changes: Vec<_> = steps.iter().map(|s| (s.entry, &s.proof[..])).collect();
+    Input::new(steps[0].start, &steps[0].peaks, &changes).unwrap()
 }
 
 /// Lay out any input, right or wrong.

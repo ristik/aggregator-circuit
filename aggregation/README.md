@@ -1,6 +1,6 @@
 # Span circuit
 
-One proof for a whole run of consecutive changes of one shard. It replaces the plain tree proofs of these changes, and [adjacent proofs join](#public-values) by comparing public values. It is the base layer for aggregation over time and over shards. The wrapping circuit is not part of this directory.
+One proof for a whole run of consecutive changes of one shard. It replaces the plain tree proofs of these changes, and [adjacent proofs join](#public-values) by comparing public values. It is the base layer for aggregation over time and over shards. The [join](join/README.md) wraps it and combines any number of spans and shards into one proof.
 
 The [one-round proof](../README.md) is separate. A root node can check it for every round without any history. The span circuit needs the history state, so it is meant for provers of checkpoints. It has its own workspace because it uses a later Plonky3 (0.9.0-rc.2), KoalaBear with its quintic extension, and Poseidon2 for commitments and transcript. The application hashes remain SHA-256, exactly as in the [history checker](../crates/history/README.md).
 

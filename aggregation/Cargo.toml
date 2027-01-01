@@ -1,4 +1,5 @@
 [workspace]
+members = ["join"]
 resolver = "3"
 
 [package]
@@ -26,6 +27,10 @@ p3-symmetric = "=0.9.0-rc.2"
 p3-uni-stark = "=0.9.0-rc.2"
 rayon = "1"
 sha2 = { version = "0.11", default-features = false }
+
+[features]
+# Synthetic shards and the filled tables of a span, for the tests of `join`.
+fixtures = []
 
 [dev-dependencies]
 hex = "0.4"

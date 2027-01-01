@@ -17,24 +17,26 @@ use p3_symmetric::{PaddingFreeSponge, TruncatedPermutation};
 use p3_uni_stark::StarkConfig;
 use std::sync::OnceLock;
 
-pub(crate) type EF = QuinticTrinomialExtensionField<F>;
+pub type EF = QuinticTrinomialExtensionField<F>;
 type Perm = Poseidon2KoalaBear<16>;
-type Sponge = PaddingFreeSponge<Perm, 16, 8, 8>;
-type Compress = TruncatedPermutation<Perm, 2, 8, 16>;
+pub type Sponge = PaddingFreeSponge<Perm, 16, 8, 8>;
+pub type Compress = TruncatedPermutation<Perm, 2, 8, 16>;
 type Packed = <F as Field>::Packing;
-type Mmcs = MerkleTreeMmcs<Packed, Packed, Sponge, Compress, 2, 8>;
+pub type Mmcs = MerkleTreeMmcs<Packed, Packed, Sponge, Compress, 2, 8>;
 type Pcs = TwoAdicFriPcs<F, Radix2DitParallel<F>, Mmcs, ExtensionMmcs<F, EF, Mmcs>>;
-pub(crate) type Config = StarkConfig<Pcs, EF, DuplexChallenger<F, Perm, 16, 8>>;
+pub type Settings = FriParameters<ExtensionMmcs<F, EF, Mmcs>>;
+pub type Config = StarkConfig<Pcs, EF, DuplexChallenger<F, Perm, 16, 8>>;
 
 pub(crate) const LOG_BLOWUP: usize = 2;
 pub(crate) const LOG_FINAL: usize = 8;
 pub(crate) const LOG_ARITY: usize = 3;
 pub(crate) const QUERIES: usize = 90;
 
-pub(crate) fn config() -> Config {
+/// The commitment scheme and the FRI settings of every layout.
+pub fn settings() -> (Mmcs, Settings) {
     let perm = default_koalabear_poseidon2_16();
     let sponge = PaddingFreeSponge::new(perm.clone());
-    let mmcs = Mmcs::new(sponge, TruncatedPermutation::new(perm.clone()), 0);
+    let mmcs = Mmcs::new(sponge, TruncatedPermutation::new(perm), 0);
     let fri = FriParameters {
         log_blowup: LOG_BLOWUP,
         log_final_poly_len: LOG_FINAL,
@@ -45,14 +47,22 @@ pub(crate) fn config() -> Config {
         query_proof_of_work_bits: 16,
         mmcs: ExtensionMmcs::new(mmcs.clone()),
     };
+    (mmcs, fri)
+}
+
+pub fn config() -> Config {
+    config_with(settings())
+}
+
+pub fn config_with((mmcs, fri): (Mmcs, Settings)) -> Config {
     Config::new(
         TwoAdicFriPcs::new(Radix2DitParallel::default(), mmcs, fri),
-        DuplexChallenger::new(perm),
+        DuplexChallenger::new(default_koalabear_poseidon2_16()),
     )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Table {
+pub enum Table {
     History,
     Tree,
     Hash,

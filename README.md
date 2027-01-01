@@ -18,4 +18,4 @@ The [history checker](crates/history/README.md) replays shard histories, checks 
 
 The [SP1 history program](sp1/history/README.md) proves one network checkpoint across the complete initial shard scheme. A later checkpoint can resume from the saved shard states and peaks.
 
-The [span circuit](aggregation/README.md) proves a run of consecutive changes of one shard against the history state. It has its own workspace and leaves the one-round proof unchanged.
+The [span circuit](aggregation/README.md) proves a run of consecutive changes of one shard against the history state. It has its own workspace and leaves the one-round proof unchanged. The [join](aggregation/join/README.md) combines span proofs into one proof for a history of any length or a whole network checkpoint. It is experimental and not audited.
