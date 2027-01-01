@@ -41,8 +41,8 @@ export function path(directory, round) {
  * round before the first change, under certificates that name a network and a partition. Nobody
  * signed the certificates: the verifier leaves that check to its caller.
  */
-export function synthetic(name) {
-  const genesis = { network: 3, partition: 7, trust_base: "11".repeat(32), time: 0, shards: ["80"] };
+export function synthetic(name, partition = 7) {
+  const genesis = { network: 3, partition, trust_base: "11".repeat(32), time: 0, shards: ["80"] };
   const { blocks } = JSON.parse(readFileSync(join(root, "testdata/history.json")));
   const zero = "00".repeat(32);
   const first = { ...blocks[0], index: 1, previous: zero, root: zero, leaves: [] };

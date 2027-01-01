@@ -1,7 +1,8 @@
 //! Every entry of the model's list as a path, against certificates that agree with the history
 //! and certificates that do not.
 #![cfg(feature = "input")]
-use history::input::{Outcome, Proof, Start, Witness, genesis_for};
+use ciborium::Value as Cbor;
+use history::input::{Outcome, Proof, Start, VerifiedPath, Witness, genesis_for};
 use history::{Entry, Mmr, Network, Shard, State};
 use serde_json::Value;
 
@@ -68,11 +69,48 @@ impl History {
         }
     }
 
-    fn check(&self, path: &Proof, certificate: &Entry) -> Result<Outcome, String> {
+    fn verify(&self, path: &Proof) -> Result<VerifiedPath, String> {
         let genesis = genesis_for(&self.start).unwrap();
         let network = Network::new(&genesis, &self.states).unwrap().state();
-        path.verify(genesis.digest(), network)?.compare(certificate)
+        path.verify(genesis.digest(), network)
     }
+
+    fn check(&self, path: &Proof, certificate: &Entry) -> Result<Outcome, String> {
+        self.verify(path)?.compare(certificate)
+    }
+}
+
+/// An unsigned certificate with the fields of an entry and these two roots.
+fn raw(entry: &Entry, previous: &Cbor, root: &Cbor) -> Vec<u8> {
+    let tagged = |tag, fields| Cbor::Tag(tag, Box::new(Cbor::Array(fields)));
+    let n = |value: u64| Cbor::from(value);
+    let record = vec![
+        n(1),
+        n(entry.round),
+        n(0),
+        previous.clone(),
+        root.clone(),
+        Cbor::Null,
+        n(entry.time),
+        Cbor::Null,
+        n(0),
+        Cbor::Null,
+    ];
+    let shard = Cbor::Bytes(entry.shard.as_bytes().to_vec());
+    let mut seal = vec![Cbor::Null; 8];
+    (seal[0], seal[1]) = (n(1), n(3));
+    let fields = vec![
+        n(1),
+        tagged(39002, record),
+        Cbor::Null,
+        Cbor::Null,
+        tagged(39003, vec![n(1), shard, Cbor::Null]),
+        tagged(39004, vec![n(1), n(7), Cbor::Null]),
+        tagged(39005, seal),
+    ];
+    let mut bytes = vec![];
+    ciborium::into_writer(&tagged(39001, fields), &mut bytes).unwrap();
+    bytes
 }
 
 fn refused<T: std::fmt::Debug>(result: Result<T, String>, reason: &str) {
@@ -248,6 +286,75 @@ fn rounds_after_the_last_change() {
         ..certificate
     };
     refused(h.check(&path, &zero), "the history starts after round 0");
+}
+
+#[test]
+fn null_and_empty_roots() {
+    const ROOTS: &str = "invalid certificate root";
+    let h = history();
+    let last = h.entries.len() - 1;
+    let [first, second, tip] = [0, 1, last].map(|i| h.entries[i]);
+    let idle = h.states[1].shard;
+    let value = |root: [u8; 32]| Cbor::Bytes(root.to_vec());
+    let zero = value([0; 32]);
+    let path = |left: Option<usize>, right: Option<usize>| {
+        let witness = |i: Option<usize>| i.and_then(|i| h.witness(i));
+        h.verify(&h.path(0, witness(left), witness(right))).unwrap()
+    };
+    let without = h.verify(&h.path(1, None, None)).unwrap();
+    for none in [Cbor::Null, Cbor::Bytes(vec![])] {
+        // After the last change every valid path gives the same answer.
+        for (left, right) in [
+            (None, None),
+            (None, Some(0)),
+            (Some(0), None),
+            (Some(0), Some(1)),
+            (Some(last - 1), Some(last)),
+            (Some(last), None),
+        ] {
+            let path = path(left, right);
+            for round in [tip.round + 1, u64::MAX] {
+                let later = Entry { round, ..tip };
+                let root = value(tip.root);
+                for (previous, root) in [(&none, &none), (&none, &root), (&root, &none)] {
+                    refused(path.check_certificate(&raw(&later, previous, root)), ROOTS);
+                }
+                let zeros = raw(&later, &zero, &zero);
+                assert_eq!(path.check_certificate(&zeros), Ok(Outcome::Pending));
+            }
+            // A certificate of the other shard is not malformed. It needs another path.
+            let other = Entry { shard: idle, ..tip };
+            refused(
+                path.check_certificate(&raw(&other, &none, &none)),
+                "invalid path: of another shard",
+            );
+        }
+        // Without a change it can be the initial record or a repeat at any round.
+        for round in [1, u64::MAX] {
+            let entry = Entry {
+                shard: idle,
+                round,
+                ..tip
+            };
+            for root in [&none, &zero] {
+                assert_eq!(
+                    without.check_certificate(&raw(&entry, root, root)),
+                    Ok(Outcome::Pending)
+                );
+            }
+        }
+        // Up to the first change, and not after it.
+        let before = Entry { round: 1, ..first };
+        assert_eq!(
+            path(None, Some(0)).check_certificate(&raw(&before, &none, &none)),
+            Ok(Outcome::Unchanged)
+        );
+        let change = |i: usize, entry: &Entry| {
+            path(Some(i), None).check_certificate(&raw(entry, &none, &value(entry.root)))
+        };
+        assert_eq!(change(0, &first), Ok(Outcome::Matched));
+        refused(change(1, &second), ROOTS);
+    }
 }
 
 #[test]
