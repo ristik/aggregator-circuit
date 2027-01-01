@@ -137,8 +137,7 @@ before(async () => {
   for (const [name, token] of Object.entries(tokens)) writeFileSync(join(directory, name), token.toCBOR());
   mkdirSync(join(directory, "paths"));
   for (const round of [2, 4, 5, 6, 7, 8, 9]) {
-    path(directory, round);
-    copyFileSync(join(directory, `path-${round}.json`), join(directory, `paths/80-${round}.json`));
+    writeFileSync(join(directory, `paths/80-${round}.json`), path(directory, round));
   }
 });
 

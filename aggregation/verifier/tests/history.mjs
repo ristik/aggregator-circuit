@@ -36,7 +36,7 @@ export function prove(name, genesis, ...shards) {
 
 /** The path file for a round, made from the export as a provider does it. */
 export function path(directory, round, shard = JSON.parse(readFileSync(files(directory).genesis)).shards[0]) {
-  const output = join(directory, `path-${round}.json`);
+  const output = join(directory, `path-${shard}-${round}.json`);
   const inputs = [files(directory).genesis, shard, String(round), output, ...exported(directory)];
   if (!existsSync(output)) execFileSync(HISTORY, ["path", ...inputs]);
   return readFileSync(output);

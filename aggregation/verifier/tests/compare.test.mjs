@@ -19,7 +19,9 @@ const INTERVAL = /^invalid path: the entries do not enclose an interval$/;
 const STATE = /^invalid path: the shard state is not in the checkpoint$/;
 const END = /^Io\(Error \{ kind: UnexpectedEof, message: "failed to fill whole buffer" \}\)$/;
 const LENGTH = /^object: proof length does not match the bytes that follow$/;
-const PROOF = /^proof: (VerificationRejected|DecodeLimitExceeded \{ component: "[^"]+", actual: \d+, limit: \d+ \})$/;
+// Proofs differ from run to run, so a changed byte can be a value, a tag or a length.
+const PROOF =
+  /^proof: (VerificationRejected|Truncated|TrailingBytes|LengthOverflow|NonCanonicalField|NonCanonicalMetadata|(DecodeLimitExceeded|InvalidTag|MalformedProof) \{ component: "[^"]+"[^}]*\})$/;
 
 let directory, place, module, genesis, object, checkpoint, changes, empty;
 
