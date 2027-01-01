@@ -1,5 +1,7 @@
 use ciborium::value::Value;
-use history::{Chain, Digest, Entry, Genesis, Network, Shard, advance, certificate_root};
+use history::input::parse_start;
+pub use history::input::{Start, certificate, digest, genesis_for};
+use history::{Chain, Entry, Network, Shard, advance, certificate_root};
 #[path = "export.rs"]
 pub mod export;
 use export::Block;
@@ -16,91 +18,6 @@ pub enum Mode {
     Certificates,
     Stub,
     Synthetic,
-}
-
-pub fn digest(s: &str) -> Result<Digest, String> {
-    let mut bytes = [0; 32];
-    hex::decode_to_slice(s, &mut bytes).map_err(|e| e.to_string())?;
-    Ok(bytes)
-}
-
-fn tagged(value: &Value, tag: u64, len: usize) -> Result<&[Value], String> {
-    if let Value::Tag(t, inner) = value
-        && *t == tag
-        && let Value::Array(fields) = inner.as_ref()
-        && fields.len() == len
-        && fields[0].as_integer() == Some(1.into())
-    {
-        return Ok(fields);
-    }
-    Err(format!("invalid certificate tag {tag}"))
-}
-
-fn number(value: &Value) -> Result<u64, String> {
-    value
-        .as_integer()
-        .and_then(|i| u64::try_from(i).ok())
-        .ok_or_else(|| "invalid certificate integer".into())
-}
-
-fn bytes(value: &Value) -> Result<&[u8], String> {
-    value
-        .as_bytes()
-        .map(Vec::as_slice)
-        .ok_or_else(|| "invalid certificate bytes".into())
-}
-
-pub fn certificate(
-    data: &[u8],
-    identity: Option<(u16, u32)>,
-    initial: bool,
-    stub: Option<Digest>,
-) -> Result<(Entry, Value), String> {
-    let mut input = data;
-    let uc: Value = ciborium::from_reader(&mut input).map_err(|e| e.to_string())?;
-    if !input.is_empty() {
-        return Err("trailing certificate data".into());
-    }
-    let uc = tagged(&uc, 39001, 7)?;
-    let ir = tagged(&uc[1], 39002, 10)?;
-    if let Some((network, partition)) = identity {
-        let seal = tagged(&uc[6], 39005, 8)?;
-        let tree = tagged(&uc[5], 39004, 3)?;
-        if number(&seal[1])? != u64::from(network) {
-            return Err("wrong certificate network".into());
-        }
-        if number(&tree[1])? != u64::from(partition) {
-            return Err("wrong certificate partition".into());
-        }
-    }
-    let shard =
-        Shard::from_bytes(bytes(&tagged(&uc[4], 39003, 3)?[1])?).map_err(|_| "invalid shard")?;
-    let field = |v: &Value| {
-        let raw = if v.is_null() { None } else { Some(bytes(v)?) };
-        certificate_root(raw, initial).map_err(|_| "invalid certificate root".to_owned())
-    };
-    let previous = if ir[3].is_null()
-        && uc[5].is_null()
-        && uc[2].is_null()
-        && let Some(stored) = stub
-    {
-        stored
-    } else {
-        field(&ir[3])?
-    };
-    let root = field(&ir[4])?;
-    let round = number(&ir[1])?;
-    let time = number(&ir[6])?;
-    Ok((
-        Entry {
-            shard,
-            round,
-            previous,
-            root,
-            time,
-        },
-        uc[1].clone(),
-    ))
 }
 
 impl Block {
@@ -201,45 +118,8 @@ pub fn scheme(count: u64) -> Result<Vec<Shard>, String> {
         .collect()
 }
 
-pub type Start = (u16, u32, Digest, u64, Vec<Vec<u8>>);
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GenesisFile {
-    network: u16,
-    partition: u32,
-    trust_base: String,
-    time: u64,
-    shards: Vec<String>,
-}
-
-pub fn genesis_for(start: &Start) -> Result<Genesis, String> {
-    let (network, partition, trust, time, ids) = start;
-    let shards = ids
-        .iter()
-        .map(|id| Shard::from_bytes(id).map_err(|_| "invalid shard".to_owned()))
-        .collect::<Result<Vec<_>, _>>()?;
-    Genesis::new(*network, *partition, *trust, &shards, 0, *time, [0; 32])
-        .map_err(|_| "invalid genesis shard scheme".into())
-}
-
 pub fn read_start(path: &str) -> Result<Start, String> {
-    let file = File::open(path).map_err(|e| format!("genesis: {e}"))?;
-    let data: GenesisFile = serde_json::from_reader(file).map_err(|e| format!("genesis: {e}"))?;
-    let ids = data
-        .shards
-        .iter()
-        .map(|s| hex::decode(s).map_err(|e| e.to_string()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let start = (
-        data.network,
-        data.partition,
-        digest(&data.trust_base)?,
-        data.time,
-        ids,
-    );
-    genesis_for(&start)?;
-    Ok(start)
+    parse_start(&std::fs::read(path).map_err(|e| format!("genesis: {e}"))?)
 }
 
 pub struct Report {

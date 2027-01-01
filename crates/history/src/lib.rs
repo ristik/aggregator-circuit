@@ -278,3 +278,7 @@ pub fn check_certificate(
         _ => NotOnChain,
     }
 }
+
+// At the end of the file, so that the lines above keep their numbers in the SP1 program.
+#[cfg(feature = "input")]
+pub mod input;

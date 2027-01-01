@@ -6,7 +6,9 @@ publish.workspace = true
 
 [features]
 default = ["replay"]
-replay = ["dep:ciborium", "dep:hex", "dep:rsmt", "dep:serde", "dep:serde_json"]
+# Reads the files of a verifier.
+input = ["dep:ciborium", "dep:hex", "dep:serde", "dep:serde_json"]
+replay = ["input", "dep:rsmt"]
 
 [dependencies]
 native.workspace = true
