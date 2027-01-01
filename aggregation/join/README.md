@@ -29,16 +29,16 @@ abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829
 
 ## Measurements
 
-Apple M5 Pro with other jobs running, so the times are upper estimates. Medians of five runs, nine for the final check.
+Apple M5 Pro. Medians of five runs, nine for the final check.
 
 | Step | 8 threads | 1 thread |
 | --- | ---: | ---: |
-| wrap, by layout 2^12, 2^14, 2^16 | 0.66, 0.77, 0.76 s | 4.8, 5.9, 4.9 s |
-| join | 0.81 s | 4.8 s |
-| merge leaf | 0.75 s | 4.5 s |
-| final check of a history | 15 ms | 14 ms |
+| wrap, by layout 2^12, 2^14, 2^16 | 0.49, 0.54, 0.54 s | 3.1, 3.1, 3.1 s |
+| join | 0.56 s | 3.1 s |
+| merge leaf | 0.52 s | 3.1 s |
+| final check of a history | 11 ms | 10 ms |
 
-A history object has about 0.52 MB. A rebuild of the release takes 9 seconds with eight threads and 4.5 GB. The span proofs under the wraps are not included; the span README has their cost.
+A history object has about 0.52 MB. A rebuild of the release takes 5.5 seconds with eight threads and 5.3 GB. The span proofs under the wraps are not included; the span README has their cost.
 
 ## Tests
 

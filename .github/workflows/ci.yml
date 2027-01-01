@@ -98,7 +98,7 @@ jobs:
           git diff --exit-code -- testdata/spans.json
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked -- ${{ matrix.tests }}
-  join-build:
+  join-check:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -108,6 +108,19 @@ jobs:
       - run: rustup toolchain install
       - run: python3 join/model/verify_outer.py join/testdata/vectors
       - run: cargo clippy --locked -p join --all-targets -- -D warnings
+  join-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: aggregation
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      # The runners have AVX2. Without it the provers use no packed field arithmetic.
+      RUSTFLAGS: -C target-cpu=x86-64-v3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install
       - name: Build the tests
         run: |
           cargo test --locked -p join --lib --no-run --message-format=json > build.json
@@ -128,7 +141,8 @@ jobs:
           - "tests::chain tests::objects tests::operands tests::vectors"
           - "tests::wrap tests::network"
           - "tests::join"
-          - "tests::segments"
+          - "tests::segments::two_segments"
+          - "tests::segments::transition"
     defaults:
       run:
         working-directory: aggregation/join
