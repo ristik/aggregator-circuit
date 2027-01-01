@@ -43,7 +43,7 @@ const checkpoint = await verifyCheckpoint(module, genesis, object); // the bytes
 checkpoint.checkCertificate(certificate, path); // "matched", "unchanged interval", "pending" or "conflict"
 ```
 
-A refusal is a `Refused` error with the reason. `conflict` is a result and no error. Any other error, such as a WebAssembly trap, is a failure of the verifier and no result.
+A refusal is a `Refused` error with the reason. `conflict` is a result and no error. An input that is not a `Uint8Array` (Node's `Buffer` is one) is a `TypeError`. Any other error, such as a WebAssembly trap, is a failure of the verifier and no result; after it the checkpoint object refuses every call, so verify the checkpoint again. Every input is copied into the memory of the module as a whole, so bound the size of files from others before the call.
 
 On an Apple M5 Pro with Node 26 the file has 2.0 MB, 0.46 MB with gzip, and `verifyCheckpoint` takes about 18 ms for the public testnet object of 0.52 MB, 34 ms the first time. The program takes about 10 ms for the same check.
 
@@ -53,9 +53,9 @@ The path is checked first, without the certificate: its genesis, its shard state
 
 - `matched`: the certificate's round, previous root, root and time are a change in the checkpoint's history of its shard.
 - `unchanged interval`: the certificate left the root unchanged, and the history has this root between two neighbouring changes around the round, or the empty root before the first change. The history has no entry for such a round, so nothing is said about the time in the certificate.
-- `pending`: the round is after the last change in the checkpoint. Only a later checkpoint can cover it.
+- `pending`: the round is after the last change in the checkpoint. Only a later checkpoint can cover it. Any valid path of the shard shows this, whatever entries it has.
 - `conflict`: the path is valid, and the history says something else about this round: another change, a change where the certificate has none, none where it has one, or another root.
-- A refusal says nothing about the certificate's place in the history. If the reason begins with `invalid path: `, the path is damaged or is not about the certificate's round, and another one is needed. Other reasons are a malformed certificate, one of another network, partition or shard, and round 0, after which the history starts.
+- A refusal says nothing about the certificate's place in the history. If the reason begins with `invalid path: `, the path is damaged, belongs to another shard, or, for a round up to the last change, is not about that round. Another path is needed. Other reasons are a malformed certificate, such as a null or empty root after the first change, one of another network, partition or shard, and round 0, after which the history starts.
 
 **What a conflict shows, and what not.** The verified history and this certificate cannot both be the history of the shard. It means nothing until the certificate's signatures are checked, because anybody can write a certificate that differs. It does not say which side is right: a checkpoint carries no signatures, and anybody can prove some valid history from the genesis. So it is no proof of misconduct. Compare the certificate with the certified record of the same round from the export.
 
@@ -71,4 +71,4 @@ cargo build --locked --release --manifest-path aggregation/Cargo.toml -p checkpo
 node --test aggregation/verifier/tests/compare.test.mjs
 ```
 
-The test needs the WebAssembly file too. It makes a history of 19 changes with unsigned certificates, proves its checkpoint, and gives the same inputs to the program and to the WebAssembly file. Both must give the expected outcome or refuse for the expected reason. `HISTORY=DIRECTORY` runs it on another history of one shard, given as `genesis.json`, `rounds.jsonl` and `network.bin`. The shard schemes of the test have one shard; paths in a network of four are covered by the tests of the history checker.
+The test needs the WebAssembly file too. It makes a history of 19 changes with unsigned certificates, proves its checkpoint, and gives the same inputs to the program and to the WebAssembly file. Both must give the expected outcome or refuse for the expected reason. It also covers inputs of a wrong type, a trap, and two checkpoints used in turn. `HISTORY=DIRECTORY` runs it on another history of one shard, given as `genesis.json`, `rounds.jsonl` and `network.bin`. The shard schemes of the test have one shard; paths in a network of four are covered by the tests of the history checker.

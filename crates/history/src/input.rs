@@ -286,14 +286,21 @@ impl Outcome {
 impl VerifiedPath {
     /// Read a raw certificate of the network and partition of the genesis and compare it.
     pub fn check_certificate(&self, data: &[u8]) -> Result<Outcome, String> {
-        // Only the initial record and its repeats may have a null or empty root. They cannot be
-        // later than the first change. The list does not prove which empty records came before.
-        let initial = match self.shown {
-            Shown::Nothing => true,
-            Shown::Change { first, .. } | Shown::Interval { first, .. } => first,
-        };
         let identity = (self.genesis.network, self.genesis.partition);
-        self.compare(&certificate(data, Some(identity), initial, None)?.0)
+        let read = |initial| Ok::<_, String>(certificate(data, Some(identity), initial, None)?.0);
+        let outcome = self.compare(&read(true)?)?;
+        // Only the initial record and its repeats may have a null or empty root. They cannot be
+        // later than the first change, whatever entries the path has. Before it, the list does
+        // not prove which empty records came first.
+        let initial = match (outcome, &self.shown) {
+            (Outcome::Pending, _) => self.state.count == 0,
+            (_, Shown::Change { first, .. } | Shown::Interval { first, .. }) => *first,
+            (_, Shown::Nothing) => false,
+        };
+        if !initial {
+            read(false)?;
+        }
+        Ok(outcome)
     }
 
     /// Compare the fields of a certificate that the history covers. An error is a refusal and

@@ -59,11 +59,11 @@ See [Check a certificate](../../sp1/history/README.md#check-a-certificate) for t
 
 Authenticate the certificate, trust base, configuration, token proof and key route separately. Pin the program identity, genesis digest and one verified checkpoint for the session. Compare the complete shard set with genesis. Verify extension from the saved endpoint before accepting a newer checkpoint. An older checkpoint can be valid but stale. Compare the certificate's input record, including the shard and all four entry fields, with the appropriate chain and its path to the network state. The seal's round and time are separate.
 
-Check the shard first. Every certificate for that shard with an input-record round above the chain's last change round is `Pending`, regardless of its root and of what a valid path shows. For an idle shard this applies to every round above zero.
+Check the shard first. Every certificate for that shard with an input-record round above the chain's last change round is `Pending`, whatever 32-byte root it has and whatever a valid path shows. For an idle shard this applies to every round above zero. Only the initial record and its repeats may have a null or empty root, so a certificate with one is refused as malformed after the first change, also beyond the last one.
 
 Otherwise the path must show the round: one entry with this round, or two entries with consecutive indices around it, or for a round before the first change the entry with index zero. `Matched` requires that the certificate equals the entry of its round. `Unchanged` requires that its two roots are the root of the earlier entry, or the genesis root before the first change. A repeated input record adds no entry, even under a newer seal.
 
-`Conflict` means that a valid path shows something else about the round. A damaged path, or one that is not about the round, is refused before the comparison with a reason that begins with `invalid path: `. [What a conflict shows](../../aggregation/verifier/README.md#what-an-outcome-means) depends on the signatures of the certificate, which the caller checks.
+`Conflict` means that a valid path shows something else about the round. A damaged path is refused before the comparison with a reason that begins with `invalid path: `, and so is one that does not show the round, unless the round is after the last change. [What a conflict shows](../../aggregation/verifier/README.md#what-an-outcome-means) depends on the signatures of the certificate, which the caller checks.
 
 The checkpoint says nothing about certification, omitted certificates, the order between shards or whether their tips coexisted. It authenticates neither consensus time nor each user request. A mismatch alone establishes no validator misconduct.
 

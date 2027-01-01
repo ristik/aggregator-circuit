@@ -17,7 +17,9 @@ const ROUND = /^invalid path: nothing about the round of the certificate$/;
 const ENTRY = /^invalid path: an entry is not in the history$/;
 const INTERVAL = /^invalid path: the entries do not enclose an interval$/;
 const STATE = /^invalid path: the shard state is not in the checkpoint$/;
-const PROOF = /^proof: /;
+const END = /^Io\(Error \{ kind: UnexpectedEof, message: "failed to fill whole buffer" \}\)$/;
+const LENGTH = /^object: proof length does not match the bytes that follow$/;
+const PROOF = /^proof: (VerificationRejected|DecodeLimitExceeded \{ component: "[^"]+", actual: \d+, limit: \d+ \})$/;
 
 let directory, place, module, genesis, object, checkpoint, changes, empty;
 
@@ -188,6 +190,18 @@ test("the null and empty root of an initial record", async () => {
   }
   const bytes = withRecord(first.certificate, { 4: null });
   await certificate(bytes, path(directory, first.round), CONFLICT, "first change without a root");
+  // After the last change they are malformed, whatever entries the path has.
+  const last = changes.at(-1);
+  const later = { 1: BigInt(last.round) + 1n };
+  const zero = Buffer.alloc(32);
+  for (const round of [last.round + 1, last.round, changes[1].round, first.round, before.round]) {
+    for (const root of [null, none]) {
+      const bytes = withRecord(last.certificate, { ...later, 3: root, 4: root });
+      await certificate(bytes, path(directory, round), /^invalid certificate root$/, `path of round ${round}`);
+    }
+    const zeros = withRecord(last.certificate, { ...later, 3: zero, 4: zero });
+    await certificate(zeros, path(directory, round), "pending", `path of round ${round}`);
+  }
 });
 
 test("another network, partition or shard", async () => {
@@ -207,16 +221,16 @@ test("malformed certificates", async () => {
   const { round, certificate: bytes } = changes[1];
   const paths = path(directory, round);
   for (const [changed, expected] of [
-    [Buffer.alloc(0), /Io/],
-    [bytes.subarray(0, -1), /Io/],
+    [Buffer.alloc(0), END],
+    [bytes.subarray(0, -1), END],
     [Buffer.concat([bytes, Buffer.from([0])]), /^trailing certificate data$/],
-    [Buffer.alloc(100_000, 0x81), /[Rr]ecursion/],
+    [Buffer.alloc(100_000, 0x81), /^RecursionLimitExceeded$/],
   ]) {
     await certificate(changed, paths, expected, expected);
   }
   // An array of 2^64 - 1 items. Both refuse it, but the length has no place in 32 bits.
   const long = Buffer.from("9bffffffffffffffff", "hex");
-  assert.match(program("certificate", genesis, object, long, paths).message, /^Io/);
+  assert.match(program("certificate", genesis, object, long, paths).message, END);
   assert.throws(() => checkpoint.checkCertificate(long, paths), new Refused("Syntax(0)"));
 });
 
@@ -239,7 +253,7 @@ test("wrong paths", async () => {
     [(p) => (p.preceding.entry = ""), /^invalid path: invalid entry$/],
     [(p) => (p.preceding = null), ROUND],
     [(p) => (p.next = p.preceding), INTERVAL],
-    [(p) => (p.more = 1), /^invalid path: unknown field `more`/],
+    [(p) => (p.more = 1), /^invalid path: unknown field `more`, expected one of `version`, .* at line 1 column \d+$/],
   ]) {
     await certificate(bytes, json(paths, edit), expected, String(edit));
   }
@@ -258,7 +272,7 @@ test("wrong paths", async () => {
     }
   }
   await certificate(idle.certificate, json(around, (p) => (p.next = null)), ROUND, "half an interval");
-  await certificate(bytes, Buffer.from("[".repeat(100_000)), /^invalid path: /, "nested");
+  await certificate(bytes, Buffer.from("[".repeat(100_000)), /^invalid path: invalid type: sequence, expected u8 at line 1 column 1$/, "nested");
 });
 
 test("another genesis", async () => {
@@ -271,7 +285,7 @@ test("another genesis", async () => {
     [(g) => (g.time += 1), /^proof: VerificationRejected$/],
     [(g) => (g.shards = ["40", "c0"]), /^object: not one end state per shard of the scheme$/],
     [(g) => (g.shards = ["40"]), /^invalid genesis shard scheme$/],
-    [(g) => delete g.time, /^genesis: missing field `time`/],
+    [(g) => delete g.time, /^genesis: missing field `time` at line 1 column \d+$/],
   ]) {
     await check(json(genesis, edit), object, expected, String(edit));
   }
@@ -282,21 +296,66 @@ test("changed objects", async () => {
   const proof = 9 + 96 + 8;
   for (const [bytes, expected] of [
     [flipped(object, 0), /^object: another kind or version$/],
-    [flipped(object, 4), /^object: a proof is present exactly|^object: weight out of range$/],
-    [flipped(object, 5), /^object: not one end state per shard/],
+    [flipped(object, 4), /^object: weight out of range$/],
+    [flipped(object, 5), /^object: not one end state per shard of the scheme$/],
     [flipped(object, 9 + 7), /^proof: VerificationRejected$/],
     [flipped(object, 9 + 95), /^proof: VerificationRejected$/],
-    [flipped(object, proof - 8), /^proof: VerificationRejected$|^the weight is below two/],
-    [flipped(object, proof - 4), /^object: proof length/],
-    [object.subarray(0, -1), /^object: proof length/],
+    [flipped(object, proof - 8), /^proof: VerificationRejected$/],
+    [flipped(object, proof - 4), LENGTH],
+    [flipped(object, proof), /^proof: BadMagic$/],
+    [object.subarray(0, -1), LENGTH],
     [object.subarray(0, 50), /^object: truncated$/],
     [Buffer.alloc(0), /^object: truncated$/],
-    [Buffer.concat([object, Buffer.alloc(1)]), /^object: proof length/],
+    [Buffer.concat([object, Buffer.alloc(1)]), LENGTH],
   ]) {
     await check(genesis, bytes, expected, expected);
   }
   const step = Math.floor((object.length - proof) / 100);
-  for (let at = proof; at < object.length; at += step) {
+  for (let at = proof + step; at < object.length; at += step) {
     await check(genesis, flipped(object, at), PROOF, `byte ${at}`);
+  }
+});
+
+test("inputs of another type", async () => {
+  const { round, certificate: bytes } = changes[1];
+  const paths = path(directory, round);
+  const { buffer } = new Uint8Array(bytes);
+  const views = [new DataView(buffer), new Int8Array(buffer), new Uint8ClampedArray(buffer)];
+  for (const wrong of [[...bytes], buffer, ...views, bytes.toString("hex"), undefined]) {
+    assert.throws(() => checkpoint.checkCertificate(wrong, paths), TypeError);
+    assert.throws(() => checkpoint.checkCertificate(bytes, wrong), TypeError);
+    await assert.rejects(verifyCheckpoint(module, wrong, object), TypeError);
+    await assert.rejects(verifyCheckpoint(module, genesis, wrong), TypeError);
+  }
+  assert.equal(checkpoint.checkCertificate(new Uint8Array(bytes), new Uint8Array(paths)), "matched");
+});
+
+test("a refusal leaves the checkpoint usable, a trap does not", async () => {
+  const { round, certificate: bytes } = changes[1];
+  const paths = path(directory, round);
+  const own = await verifyCheckpoint(module, genesis, object);
+  assert.throws(() => own.checkCertificate(bytes, Buffer.alloc(0)), Refused);
+  assert.equal(own.checkCertificate(bytes, paths), "matched");
+  // More than the instance can allocate.
+  assert.throws(() => own.checkCertificate(new Uint8Array(2 ** 31), paths), WebAssembly.RuntimeError);
+  for (let i = 0; i < 2; i++) {
+    assert.throws(() => own.checkCertificate(bytes, paths), /^Error: the verifier failed in an earlier call/);
+  }
+  assert.equal(checkpoint.checkCertificate(bytes, paths), "matched");
+});
+
+test("two checkpoints used in turn", async () => {
+  const place = synthetic("compare-other", 8);
+  const { genesis, object, rounds } = files(place);
+  const other = await verifyCheckpoint(module, readFileSync(genesis), readFileSync(object));
+  assert.notEqual(other.text, checkpoint.text);
+  const line = JSON.parse(readFileSync(rounds, "utf8").split("\n")[1]);
+  const theirs = [Buffer.from(line.certificate, "hex"), path(place, line.index)];
+  const ours = [changes[0].certificate, path(directory, changes[0].round)];
+  for (let i = 0; i < 3; i++) {
+    assert.equal(checkpoint.checkCertificate(...ours), "matched");
+    assert.equal(other.checkCertificate(...theirs), "matched");
+    assert.throws(() => checkpoint.checkCertificate(...theirs), new Refused("invalid path: another genesis"));
+    assert.throws(() => other.checkCertificate(...ours), new Refused("invalid path: another genesis"));
   }
 });
