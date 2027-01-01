@@ -171,7 +171,6 @@ impl Wrap {
         host: &Host<'_>,
         statement: &Statement,
     ) -> Result<BatchStarkProof<Outer>, String> {
-        let witness = |e: &dyn std::fmt::Debug| format!("witness: {e:?}");
         let common = &layout.data.common;
         let (mut public, private) = self
             .inputs
@@ -186,7 +185,7 @@ impl Wrap {
             common,
             &LogUpGadget::new(),
         );
-        let (transcript, _) = transcript.map_err(|e| witness(&e))?;
+        let (transcript, _) = transcript.map_err(|e| format!("replay: {e:?}"))?;
         let OpeningTranscript {
             mut challenger,
             commitments_with_opening_points,
@@ -205,7 +204,7 @@ impl Wrap {
             &mut challenger,
             &claims,
         )
-        .map_err(|e| witness(&e))?;
+        .map_err(|e| format!("replay: {e:?}"))?;
         self.prepared.prove(
             &public,
             &private,
@@ -216,7 +215,7 @@ impl Wrap {
                     &paths,
                     POSEIDON2,
                 )
-                .map_err(|e| witness(&e))
+                .map_err(|e| format!("witness: {e:?}"))
             },
             statement,
         )

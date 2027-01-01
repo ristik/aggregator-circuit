@@ -60,9 +60,17 @@ cargo test -p join -- --test-threads=1
 - [`operands`](src/tests/operands.rs): the fixed columns of the arithmetic tables, recomputed to the keys of the five circuits: an operand without a lookup is in no bit check and its value occurs nowhere else, and every public input is read,
 - [`vectors`](src/tests/vectors.rs): all values in [`testdata/vectors`](testdata/vectors) are computed again from the objects.
 
-In most cases against a circuit this prover finds no values for it and stops. They show where this prover stops, not that a finished proof would be refused. The pass over the operands checks the property named above and no other rule of a table.
+The cases against a wrap stop at different stages, and each test names its stage:
 
-[`verify_outer.py`](model/verify_outer.py) computes the outer values of the same vectors and the statement each proof must have with separate code. It checks header, lengths and place of the key of the verifier descriptions. It reads neither their bodies nor the proofs; those checks are in Rust only:
+- 20 changed span proofs stop when the prover replays the span proof on the host, before the circuit. Given to the circuit past that replay, each ends in a witness conflict, which does not say which rule caused it.
+- Three work values that need no work (batch, opening point, lookup) are no inputs of the circuit. They stop in the replay only.
+- Proofs made with one bit of query work or with 89 queries stop in the replay too. Past it, the first ends in a witness conflict, and the second has the wrong number of private inputs.
+- A proof for other constraints and one whose lookup sums do not balance pass the replay and end in a witness conflict.
+- Proofs of another layout are refused by their layout. Past that check they have the wrong number of public inputs.
+
+These cases and the witness conflicts of join and merge leaf show where this prover stops, not that a finished proof would be refused. The pass over the operands checks the property named above and no other rule of a table.
+
+[`verify_outer.py`](model/verify_outer.py) computes the outer values of the same vectors and the statement each proof must have with separate code. It checks header, lengths and place of the key of the verifier descriptions. Decoding the bodies of descriptions and proofs and verifying the proofs is left to Rust:
 
 ```
 python3 model/verify_outer.py testdata/vectors

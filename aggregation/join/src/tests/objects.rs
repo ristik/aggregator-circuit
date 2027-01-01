@@ -89,7 +89,7 @@ fn objects() {
         .encode();
     cases.refused(
         "history object, control: the proof is read",
-        "proof:",
+        "proof: BadMagic",
         || history(&good),
     );
     let at = 5 + SUFFIX;
@@ -143,7 +143,7 @@ fn objects() {
         .encode();
     cases.refused(
         "network object, control: the proof is read",
-        "proof:",
+        "proof: BadMagic",
         || network(&good),
     );
     let at = 9 + 4 * SUFFIX;
@@ -360,49 +360,72 @@ fn limits() {
     cases.accepted("history object of a join", || {
         history(join, 2, vec![0; MAX_PROOF_BYTES])
     });
-    for (name, role, weight, length) in [
-        ("a proof of 2^20 + 1 bytes", join, 2, MAX_PROOF_BYTES + 1),
-        ("a join without a proof", join, 2, 0),
-        ("no change, with a proof", idle, 0, 1),
-        ("no change, weight 1", idle, 1, 0),
-        ("a join, weight 0", join, 0, 1),
-        ("a join, weight 2^29 + 1", join, MAX_WEIGHT + 1, 1),
+    let long = "object: proof too long";
+    for (name, why, role, weight, length) in [
+        (
+            "a proof of 2^20 + 1 bytes",
+            long,
+            join,
+            2,
+            MAX_PROOF_BYTES + 1,
+        ),
+        ("a join without a proof", PRESENT, join, 2, 0),
+        ("no change, with a proof", PRESENT, idle, 0, 1),
+        ("no change, weight 1", WEIGHT, idle, 1, 0),
+        ("a join, weight 0", WEIGHT, join, 0, 1),
+        ("a join, weight 2^29 + 1", WEIGHT, join, MAX_WEIGHT + 1, 1),
     ] {
-        cases.refused(name, "object:", || history(role, weight, vec![0; length]));
+        cases.refused(name, why, || history(role, weight, vec![0; length]));
     }
     let network =
         |slots: usize| NetworkObject::new(NetworkRole::Unchanged, &vec![end; slots], 0, vec![]);
     cases.accepted("2^16 slots", || network(MAX_SHARDS));
-    cases.refused("no slot", "shard scheme", || network(0));
-    cases.refused("2^16 + 1 slots", "shard scheme", || network(MAX_SHARDS + 1));
-    cases.refused("decoding for 2^16 + 1 slots", "shard scheme", || {
-        let mut bytes = b"UJN\x02\x02".to_vec();
-        bytes.extend((MAX_SHARDS as u32 + 1).to_le_bytes());
-        NetworkObject::decode(&bytes, MAX_SHARDS + 1)
+    cases.refused("no slot", "shard scheme out of range", || network(0));
+    cases.refused("2^16 + 1 slots", "shard scheme out of range", || {
+        network(MAX_SHARDS + 1)
     });
-    cases.refused("a scheme of 2^17 shards", "shard scheme", || {
-        let id = |i: u32| Shard::from_bytes(&((i << 7) | (1 << 6)).to_be_bytes()[1..]).unwrap();
-        let shards = (0..1 << 17).map(id).collect::<Vec<_>>();
-        Anchors::genesis(&Genesis::new(0, 0, [0; 32], &shards, 0, 0, [0; 32]).unwrap())
-    });
+    cases.refused(
+        "decoding for 2^16 + 1 slots",
+        "shard scheme out of range",
+        || {
+            let mut bytes = b"UJN\x02\x02".to_vec();
+            bytes.extend((MAX_SHARDS as u32 + 1).to_le_bytes());
+            NetworkObject::decode(&bytes, MAX_SHARDS + 1)
+        },
+    );
+    cases.refused(
+        "a scheme of 2^17 shards",
+        "shard scheme out of range",
+        || {
+            let id = |i: u32| Shard::from_bytes(&((i << 7) | (1 << 6)).to_be_bytes()[1..]).unwrap();
+            let shards = (0..1 << 17).map(id).collect::<Vec<_>>();
+            Anchors::genesis(&Genesis::new(0, 0, [0; 32], &shards, 0, 0, [0; 32]).unwrap())
+        },
+    );
 
     let vector = span::public_values(net.shards[0][0].start, end).unwrap();
     let changes = |vector: &[F], weight| Statement::changes(vector, ZERO, ZERO, weight);
     cases.accepted("weight 2^29", || changes(&vector, MAX_WEIGHT));
-    cases.refused("weight 0", "weight", || changes(&vector, 0));
-    cases.refused("weight 2^29 + 1", "weight", || {
+    cases.refused("weight 0", "weight out of range", || changes(&vector, 0));
+    cases.refused("weight 2^29 + 1", "weight out of range", || {
         changes(&vector, MAX_WEIGHT + 1)
     });
-    cases.refused("a span of 74 elements", "a span", || {
-        changes(&vector[1..VECTOR], 1)
-    });
-    cases.refused("a statement of 92 elements", "a statement", || {
-        Statement::new(&[F::ONE; 92])
-    });
-    cases.refused("a list part that ends at 2^16 + 1", "list position", || {
-        Statement::shards((0, ZERO), (MAX_SHARDS as u32 + 1, ZERO), ZERO, ZERO, 2)
-    });
-    cases.refused("segment 2^24", "segment number", || {
+    cases.refused(
+        "a span of 74 elements",
+        "a span has 75 elements, not 74",
+        || changes(&vector[1..VECTOR], 1),
+    );
+    cases.refused(
+        "a statement of 92 elements",
+        "a statement has 93 elements, not 92",
+        || Statement::new(&[F::ONE; 92]),
+    );
+    cases.refused(
+        "a list part that ends at 2^16 + 1",
+        "list position out of range",
+        || Statement::shards((0, ZERO), (MAX_SHARDS as u32 + 1, ZERO), ZERO, ZERO, 2),
+    );
+    cases.refused("segment 2^24", "segment number out of range", || {
         context(Profile::V2.specification, &[0; 32], MAX_SEGMENT + 1)
     });
     cases.finish();

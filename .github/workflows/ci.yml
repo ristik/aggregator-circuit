@@ -139,7 +139,7 @@ jobs:
         # Each test holds the circuits in memory, so they run one at a time.
         tests:
           # Everything that no other job names.
-          - "--skip tests::wrap --skip tests::network --skip tests::join --skip tests::segments"
+          - "--skip tests::wrap --skip tests::network --skip tests::join --skip tests::segments::two_segments --skip tests::segments::transition"
           - "tests::wrap tests::network"
           - "tests::join"
           - "tests::segments::two_segments"

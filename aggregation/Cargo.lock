@@ -299,6 +299,7 @@ dependencies = [
  "p3-recursion",
  "p3-symmetric",
  "postcard",
+ "rayon",
  "serde",
  "serde_json",
  "sha2",

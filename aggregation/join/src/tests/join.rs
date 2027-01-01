@@ -278,11 +278,12 @@ fn what_two_children_have_in_common() {
             prover.join.prove(&l, &r, &lift(&own))
         });
     }
+    const LOOKUPS: &str = r#"verifier: Verify("Lookup(TerminalSumNonZero)")"#;
     // The sponge reads base elements only. Nothing but the lookups of the proof refuses the
     // first two; the weight is taken apart into bits.
     for (name, index, why) in [
-        ("context", 3, "verifier:"),
-        ("right end: root", OWN_END + 9, "verifier:"),
+        ("context", 3, LOOKUPS),
+        ("right end: root", OWN_END + 9, LOOKUPS),
         ("left weight", JOIN_INPUTS - 2, CONFLICT),
     ] {
         cases.refused(

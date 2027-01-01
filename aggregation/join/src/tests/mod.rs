@@ -87,12 +87,16 @@ impl Cases {
         }
     }
 
-    /// The case must be refused, for a reason that starts with `why`.
+    /// The case must be refused, for a reason that is `why` or continues it after a space or a
+    /// colon. So `InvalidPowWitness` does not stand for `InvalidPowWitness(Query)`.
     fn refused<T>(&mut self, name: &str, why: &str, case: impl FnOnce() -> Result<T, String>) {
         assert!(!why.is_empty(), "{name}: no reason");
         self.run(
             name,
-            |result| matches!(result, Err(e) if e.starts_with(why)),
+            |result| {
+                let rest = result.as_ref().err().and_then(|e| e.strip_prefix(why));
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', ':']))
+            },
             case,
         );
     }
@@ -120,6 +124,7 @@ fn only_the_named_refusal_counts() {
     };
     assert_eq!(refuse(|| Err("object: truncated".into())), 0);
     assert_eq!(refuse(|| Err("proof: object:".into())), 1);
+    assert_eq!(refuse(|| Err("object:(Query)".into())), 1);
     assert_eq!(refuse(|| Ok(())), 1);
     assert_eq!(refuse(|| panic!("object:")), 1);
 }

@@ -7,13 +7,21 @@ use crate::profile::{END, START};
 use crate::wrap::{Host, Wrap};
 use p3_air::{Air, AirBuilder, BaseAir};
 use p3_batch_stark::{ProverData, StarkInstance, prove_batch, verify_batch};
+use p3_field::PrimeField32;
 use p3_lookup::InteractionBuilder;
 use span::adapter::{Config, Settings, Table, config_with, settings};
 
-/// The prover replays the span proof before it fills the circuit, so a changed proof stops
-/// there, nearly always at the 16 bits of query work. Cases of the circuit alone pass the
+/// The prover replays the span proof before it fills the circuit. A changed value changes the
+/// transcript, and the work value no longer fits it. Cases of the circuit alone pass the
 /// replay by another proof and name what the circuit does.
-const REPLAY: &str = "witness: ";
+const QUERY_WORK: &str = "replay: InvalidPowWitness(Query)";
+
+/// Prove on one thread. The search for the work value then ends at the smallest one, so the
+/// proof and what becomes of its changed copies are the same in every run.
+fn fixed<T: Send>(prove: impl FnOnce() -> T + Send) -> T {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build();
+    pool.unwrap().install(prove)
+}
 
 /// The tables of the span proof with one further true constraint, or with further public
 /// values in the Tree table.
@@ -77,6 +85,15 @@ fn prove(config: &Config, tables: &[Variant], filled: &adapter::Tables) -> Opene
     opened
 }
 
+/// The value found for the query work. It depends on everything the proof commits to.
+fn work(opened: &Opened) -> u32 {
+    opened
+        .proof
+        .opening_proof
+        .query_pow_witness
+        .as_canonical_u32()
+}
+
 fn duplicate(opened: &Opened) -> Opened {
     Opened {
         layout: opened.layout,
@@ -113,7 +130,8 @@ fn refusals_of_the_wrap() {
     let (context, key) = (net.context(0), prover.key());
     let layout = adapter::layout(0).unwrap();
     let wrap = &prover.wraps[0];
-    let good = open(&changes[..1]);
+    let good = fixed(|| open(&changes[..1]));
+    assert_eq!(work(&good), 2575, "another proof: read the cases again");
     let mut cases = Cases::default();
 
     // The circuit alone: it is given `opened`, the prover prepares the Merkle paths from a
@@ -138,6 +156,7 @@ fn refusals_of_the_wrap() {
     let states = |start: State, end: State| -> Edit<'_> {
         Box::new(move |o| o.public[0] = span::public_values(start, end).unwrap().to_vec())
     };
+    const FOLDING_WORK: &str = "folding work value, needs no work";
     let edits: Vec<(&str, Edit<'_>)> = vec![
         (
             "History row value",
@@ -180,7 +199,7 @@ fn refusals_of_the_wrap() {
             Box::new(|o| o.proof.opening_proof.query_pow_witness += F::ONE),
         ),
         (
-            "folding work value, needs no work",
+            FOLDING_WORK,
             Box::new(|o| {
                 o.proof.opening_proof.commit_pow_witnesses[0] = F::ONE;
             }),
@@ -214,7 +233,11 @@ fn refusals_of_the_wrap() {
         cases.refused(&format!("{name}: span verifier"), "span:", || {
             native(&opened)
         });
-        cases.refused(&format!("{name}: wrap"), REPLAY, || {
+        let why = match *name {
+            FOLDING_WORK => "replay: NonCanonicalPowWitness { phase: CommitPhase }",
+            _ => QUERY_WORK,
+        };
+        cases.refused(&format!("{name}: wrap"), why, || {
             wrap.prove(&opened, context, key)
         });
         cases.refused(&format!("{name}: wrap circuit"), CONFLICT, || {
@@ -224,15 +247,17 @@ fn refusals_of_the_wrap() {
     // These values are no inputs of the circuit: reading the proof must refuse them.
     type Plain<T> = fn(&mut T);
     let edits: [(&str, &str, Plain<Opened>); 3] = [
-        ("batch work value", "witness: NonCanonicalPowWitness", |o| {
-            o.proof.opening_proof.batch_pow_witness = F::ONE
-        }),
+        (
+            "batch work value",
+            "replay: NonCanonicalPowWitness { phase: Batch }",
+            |o| o.proof.opening_proof.batch_pow_witness = F::ONE,
+        ),
         (
             "opening point work value",
-            "witness: InvalidPowWitness",
+            "replay: InvalidPowWitness",
             |o| o.proof.ood_pow_witness = F::ONE,
         ),
-        ("lookup work value", "witness: InvalidPowWitness", |o| {
+        ("lookup work value", "replay: InvalidPowWitness", |o| {
             o.proof.lookup_pow_witness = Some(F::ONE)
         }),
     ];
@@ -252,29 +277,32 @@ fn refusals_of_the_wrap() {
     // Proofs that are valid under other settings or for other tables.
     let filled = [fill(&changes[..1]), fill(&changes[1..2])];
     // The circuit has inputs for 90 queries, so 89 do not even fill them.
-    let weaker: [(&str, &str, &str, Plain<Settings>); 2] = [
+    let weaker: [(&str, u32, &str, &str, Plain<Settings>); 2] = [
         (
-            // A proof with one bit has all 16 by chance in one of 2^15 cases.
+            // The proof is the same in every run, and its value 0 gives one bit but not 16.
             "1 instead of 16 work bits",
-            "witness: InvalidPowWitness(Query)",
+            0,
+            QUERY_WORK,
             CONFLICT,
             |s| s.query_proof_of_work_bits = 1,
         ),
         (
             "89 instead of 90 queries",
-            "witness: CommitPhaseQueryCountMismatch",
+            181_613,
+            "replay: CommitPhaseQueryCountMismatch",
             "witness: PrivateInputLengthMismatch",
             |s| s.num_queries = 89,
         ),
     ];
-    for (name, replay, circuit_why, edit) in weaker {
+    for (name, value, replay, circuit_why, edit) in weaker {
         let other = || {
             let mut settings = settings();
             edit(&mut settings.1);
             settings
         };
         let other_config = config_with(other());
-        let opened = prove(&other_config, &variant(false, 0), &filled[0]);
+        let opened = fixed(|| prove(&other_config, &variant(false, 0), &filled[0]));
+        assert_eq!(work(&opened), value, "another proof: read the case again");
         cases.refused(&format!("{name}: span verifier"), "span:", || {
             native(&opened)
         });

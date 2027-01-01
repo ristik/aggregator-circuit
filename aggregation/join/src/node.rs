@@ -186,7 +186,7 @@ impl Child {
             runner,
             &self.op_ids,
         )
-        .map_err(|e| format!("witness: {e:?}"))
+        .map_err(|e| format!("replay: {e:?}"))
     }
 }
 
