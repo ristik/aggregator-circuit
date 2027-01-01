@@ -1,6 +1,6 @@
 use crate::replay::{self, Mode, Report};
-use history::input::{Proof, Witness};
-use history::{Coverage, Digest, Entry, Mmr, Network, NetworkState, Shard};
+use history::input::{Outcome, Proof, Witness};
+use history::{Digest, Entry, Mmr, Network, NetworkState, Shard};
 use std::fs;
 
 #[cfg(test)]
@@ -55,15 +55,14 @@ fn check(
     genesis: Digest,
     network: NetworkState,
     synthetic: bool,
-) -> Result<Coverage, String> {
+) -> Result<Outcome, String> {
+    let path = proof.verify(genesis, network)?;
     if !synthetic {
-        return proof.check_certificate(certificate, genesis, network);
+        return path.check_certificate(certificate);
     }
-    proof.check(genesis, network, || {
-        let block: replay::export::Block =
-            serde_json::from_slice(certificate).map_err(|e| e.to_string())?;
-        Ok(block.entry(Mode::Synthetic, false, None)?.0)
-    })
+    let block: replay::export::Block =
+        serde_json::from_slice(certificate).map_err(|e| e.to_string())?;
+    path.compare(&block.entry(Mode::Synthetic, false, None)?.0)
 }
 
 pub fn run(command: &str, mut args: Vec<String>) -> Result<(), String> {
@@ -94,6 +93,9 @@ pub fn run(command: &str, mut args: Vec<String>) -> Result<(), String> {
                 .map_err(|_| "invalid network state")?;
             let result = check(&proof, &cert, replay::digest(genesis)?, network, synthetic)?;
             println!("{}", result.name());
+            if result == Outcome::Conflict {
+                std::process::exit(2);
+            }
             Ok(())
         }
         _ => Err("usage: history path [--synthetic] GENESIS SHARD ROUND OUTPUT EXPORT... or history certificate [--synthetic] CERTIFICATE PATH GENESIS_DIGEST NETWORK".into()),

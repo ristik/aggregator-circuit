@@ -64,7 +64,7 @@ extern "C" fn check_certificate() -> u32 {
     run(|instance| {
         let [certificate, path] = &instance.inputs;
         let checkpoint = instance.checkpoint.as_ref().ok_or("no checkpoint")?;
-        let coverage = crate::check_certificate(checkpoint, certificate, path)?;
-        Ok(coverage.name().into())
+        let outcome = crate::check_certificate(checkpoint, certificate, path)?;
+        Ok(outcome.name().into())
     })
 }

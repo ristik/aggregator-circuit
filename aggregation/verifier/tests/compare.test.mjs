@@ -12,7 +12,11 @@ import { Refused, verifyCheckpoint } from "../verifier.js";
 import { decode, encode } from "./cbor.mjs";
 import { PROGRAM, WASM, files, path, synthetic } from "./history.mjs";
 
-const MISMATCH = /^certificate or path does not match the checkpoint$/;
+const CONFLICT = "conflict";
+const ROUND = /^invalid path: nothing about the round of the certificate$/;
+const ENTRY = /^invalid path: an entry is not in the history$/;
+const INTERVAL = /^invalid path: the entries do not enclose an interval$/;
+const STATE = /^invalid path: the shard state is not in the checkpoint$/;
 const PROOF = /^proof: /;
 
 let directory, place, module, genesis, object, checkpoint, changes, empty;
@@ -41,7 +45,9 @@ function program(command, ...contents) {
   const names = contents.map((bytes, i) => join(place, String(i)));
   names.forEach((name, i) => writeFileSync(name, contents[i]));
   const { status, stdout, stderr } = spawnSync(PROGRAM, [command, "--genesis", ...names], { encoding: "utf8" });
-  if (status === 0) return stdout;
+  // A conflict is a result, but the exit code is not that of a covered certificate.
+  assert.equal(status === 2, stdout === `${CONFLICT}\n`, stderr);
+  if (status === 0 || status === 2) return stdout;
   assert.equal(status, 1, stderr);
   assert.match(stderr, /^refused: /);
   return new Refused(stderr.slice("refused: ".length, -1));
@@ -126,11 +132,13 @@ test("fields of the input record", async () => {
   const [, , , previous, root, , time] = record(change.certificate);
   for (const [field, value, expected] of [
     [0, 2n, /^invalid certificate tag 39002$/],
-    [1, BigInt(change.round) + 1n, MISMATCH],
-    [1, BigInt(change.round) - 1n, MISMATCH],
-    [3, other, MISMATCH],
-    [4, other, MISMATCH],
-    [6, time + 1n, MISMATCH],
+    // The path shows one round. What the history says about another one takes another path.
+    [1, BigInt(change.round) + 1n, ROUND],
+    [1, BigInt(change.round) - 1n, ROUND],
+    [1, 0n, /^the history starts after round 0$/],
+    [3, other, CONFLICT],
+    [4, other, CONFLICT],
+    [6, time + 1n, CONFLICT],
     [3, other.subarray(1), /^invalid certificate root$/],
     [4, null, /^invalid certificate root$/],
     // The history has no such fields. The signatures cover them, and the caller checks those.
@@ -142,25 +150,44 @@ test("fields of the input record", async () => {
   ]) {
     await certificate(withRecord(change.certificate, { [field]: value }), paths, expected, `change, field ${field}`);
   }
-  // Without a change.
-  const swapped = { 3: root, 4: previous };
-  await certificate(withRecord(change.certificate, swapped), paths, MISMATCH, "roots exchanged");
+  // No change, where the history has one.
+  for (const same of [previous, root]) {
+    await certificate(withRecord(change.certificate, { 3: same, 4: same }), paths, CONFLICT, "no change");
+  }
 
   const idle = empty.find((e) => e.round > changes[0].round);
   const around = path(directory, idle.round);
   const next = changes.find((c) => c.round > idle.round).round;
   for (const [fields, expected] of [
-    [{ 1: BigInt(next) }, MISMATCH],
-    [{ 1: BigInt(changes.findLast((c) => c.round < idle.round).round) }, MISMATCH],
+    [{ 1: BigInt(next) }, ROUND],
+    [{ 1: BigInt(changes.findLast((c) => c.round < idle.round).round) }, ROUND],
     [{ 1: BigInt(changes.at(-1).round) + 1n }, "pending"],
-    [{ 3: other }, MISMATCH],
-    [{ 4: other }, MISMATCH],
-    [{ 3: other, 4: other }, MISMATCH],
+    // A change, where the history has none, and another root.
+    [{ 3: other }, CONFLICT],
+    [{ 4: other }, CONFLICT],
+    [{ 3: other, 4: other }, CONFLICT],
+    [{ 4: null }, /^invalid certificate root$/],
     // The history has no time for a round without a change.
     [{ 6: 1n }, "unchanged interval"],
   ]) {
     await certificate(withRecord(idle.certificate, fields), around, expected, `no change, ${Object.keys(fields)}`);
   }
+});
+
+test("the null and empty root of an initial record", async () => {
+  const none = Buffer.alloc(0);
+  const before = empty.find((e) => e.round < changes[0].round);
+  const early = path(directory, before.round);
+  for (const fields of [{ 3: null, 4: null }, { 3: none, 4: none }, { 3: null }, { 4: none }]) {
+    await certificate(withRecord(before.certificate, fields), early, "unchanged interval", "before the first change");
+  }
+  const [first] = changes;
+  for (const previous of [null, none]) {
+    const bytes = withRecord(first.certificate, { 3: previous });
+    await certificate(bytes, path(directory, first.round), "matched", "first change");
+  }
+  const bytes = withRecord(first.certificate, { 4: null });
+  await certificate(bytes, path(directory, first.round), CONFLICT, "first change without a root");
 });
 
 test("another network, partition or shard", async () => {
@@ -196,26 +223,41 @@ test("malformed certificates", async () => {
 test("wrong paths", async () => {
   const { round, certificate: bytes } = changes[1];
   const paths = path(directory, round);
-  await certificate(bytes, path(directory, changes[2].round), MISMATCH, "of another change");
-  await certificate(bytes, path(directory, empty.at(-1).round), MISMATCH, "of a pending round");
+  await certificate(bytes, path(directory, changes[2].round), ROUND, "of another change");
+  await certificate(bytes, path(directory, empty.at(-1).round), ROUND, "of a pending round");
   const zero = "00".repeat(32);
   for (const [edit, expected] of [
-    [(p) => (p.version = 2), /^unsupported path version$/],
-    [(p) => (p.genesis[0] += 1), /^wrong genesis digest$/],
-    [(p) => (p.state = p.state.slice(2)), /^invalid shard state$/],
-    [(p) => (p.state = p.state.slice(0, -1) + (p.state.endsWith("0") ? "1" : "0")), MISMATCH],
-    [(p) => p.network.push(zero), MISMATCH],
-    [(p) => (p.preceding.index += 1), MISMATCH],
-    [(p) => (p.preceding.siblings[0] = zero), MISMATCH],
-    [(p) => (p.preceding.siblings[0] = "00"), /^Invalid string length$/],
-    [(p) => p.preceding.siblings.push(zero), MISMATCH],
-    [(p) => (p.preceding.entry = ""), /^invalid entry$/],
-    [(p) => (p.preceding = null), MISMATCH],
-    [(p) => (p.next = p.preceding), MISMATCH],
+    [(p) => (p.version = 2), /^invalid path: unsupported version$/],
+    [(p) => (p.genesis[0] += 1), /^invalid path: another genesis$/],
+    [(p) => (p.state = p.state.slice(2)), /^invalid path: not a shard state$/],
+    [(p) => (p.state = p.state.slice(0, -1) + (p.state.endsWith("0") ? "1" : "0")), STATE],
+    [(p) => p.network.push(zero), STATE],
+    [(p) => (p.preceding.index += 1), ENTRY],
+    [(p) => (p.preceding.siblings[0] = zero), ENTRY],
+    [(p) => (p.preceding.siblings[0] = "00"), /^invalid path: Invalid string length$/],
+    [(p) => p.preceding.siblings.push(zero), ENTRY],
+    [(p) => (p.preceding.entry = ""), /^invalid path: invalid entry$/],
+    [(p) => (p.preceding = null), ROUND],
+    [(p) => (p.next = p.preceding), INTERVAL],
     [(p) => (p.more = 1), /^invalid path: unknown field `more`/],
   ]) {
     await certificate(bytes, json(paths, edit), expected, String(edit));
   }
+  // The entries of an interval, and a wrong one even where the round would be pending.
+  const idle = empty.find((e) => e.round > changes[0].round);
+  const around = path(directory, idle.round);
+  const later = withRecord(idle.certificate, { 1: BigInt(changes.at(-1).round) + 1n });
+  for (const certified of [idle.certificate, later]) {
+    for (const [edit, expected] of [
+      [(p) => ([p.preceding, p.next] = [p.next, p.preceding]), INTERVAL],
+      [(p) => (p.next = JSON.parse(path(directory, changes.at(-1).round)).preceding), INTERVAL],
+      [(p) => (p.preceding = null), INTERVAL],
+      [(p) => (p.next.siblings[0] = zero), ENTRY],
+    ]) {
+      await certificate(certified, json(around, edit), expected, String(edit));
+    }
+  }
+  await certificate(idle.certificate, json(around, (p) => (p.next = null)), ROUND, "half an interval");
   await certificate(bytes, Buffer.from("[".repeat(100_000)), /^invalid path: /, "nested");
 });
 

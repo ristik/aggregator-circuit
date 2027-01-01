@@ -1,6 +1,4 @@
-use history::{
-    Chain, Coverage, Digest, Entry, Error, Genesis, Mmr, Shard, State, advance, check_certificate,
-};
+use history::{Chain, Digest, Entry, Error, Genesis, Mmr, Shard, State, advance};
 use serde_json::Value;
 
 fn vectors() -> Value {
@@ -147,112 +145,6 @@ fn transition_checks_plain_envelopes() {
 }
 
 #[test]
-fn certificate_intervals() {
-    let v = vectors();
-    let rows = v["entries"].as_array().unwrap();
-    let entries: Vec<_> = rows
-        .iter()
-        .map(|r| Entry::decode(&bytes(&r["entry"])).unwrap())
-        .collect();
-    let state = State::decode(&bytes(&rows.last().unwrap()["state"])).unwrap();
-    let mut list = Mmr::default();
-    for e in &entries {
-        list.append(e).unwrap();
-    }
-    let paths: Vec<_> = (0..state.count).map(|i| list.path(i).unwrap()).collect();
-    let proof = |i: usize| Some((&entries[i], &paths[i]));
-    let change = entries[0];
-    assert_eq!(
-        check_certificate(&state, &change, None, None),
-        Coverage::NotOnChain
-    );
-    assert_eq!(
-        check_certificate(&state, &change, proof(0), None),
-        Coverage::Changed
-    );
-    assert_eq!(
-        check_certificate(
-            &state,
-            &Entry {
-                time: change.time + 1,
-                ..change
-            },
-            proof(0),
-            None
-        ),
-        Coverage::NotOnChain
-    );
-    assert_eq!(
-        check_certificate(&state, &change, proof(1), None),
-        Coverage::NotOnChain
-    );
-    let mut bad = paths[0].clone();
-    bad.siblings[0][0] ^= 1;
-    assert_eq!(
-        check_certificate(&state, &change, Some((&change, &bad)), None),
-        Coverage::NotOnChain
-    );
-    let mut bad = paths[0].clone();
-    bad.other_peaks.pop();
-    assert!(!bad.check(&change, state.count, state.digest));
-    let empty = Entry {
-        previous: change.root,
-        round: change.round + 1,
-        ..change
-    };
-    assert_eq!(
-        check_certificate(&state, &empty, proof(0), proof(1)),
-        Coverage::Empty
-    );
-    for round in [change.round, entries[1].round, entries[1].round + 1] {
-        assert_eq!(
-            check_certificate(&state, &Entry { round, ..empty }, proof(0), proof(1)),
-            Coverage::NotOnChain
-        );
-    }
-    assert_eq!(
-        check_certificate(&state, &empty, proof(0), None),
-        Coverage::NotOnChain
-    );
-    assert_eq!(
-        check_certificate(&state, &empty, proof(0), proof(2)),
-        Coverage::NotOnChain
-    );
-    assert_eq!(
-        check_certificate(&state, &empty, proof(0), proof(0)),
-        Coverage::NotOnChain
-    );
-    let before = Entry {
-        round: 1,
-        root: [0; 32],
-        previous: [0; 32],
-        ..empty
-    };
-    assert_eq!(
-        check_certificate(&state, &before, None, proof(0)),
-        Coverage::Empty
-    );
-    assert_eq!(
-        check_certificate(&state, &before, None, proof(1)),
-        Coverage::NotOnChain
-    );
-    let tip = *entries.last().unwrap();
-    let after = Entry {
-        round: tip.round + 1,
-        previous: tip.root,
-        ..tip
-    };
-    assert_eq!(
-        check_certificate(&state, &after, None, None),
-        Coverage::Pending
-    );
-    assert_eq!(
-        check_certificate(&state, &after, proof(entries.len() - 1), None),
-        Coverage::Pending
-    );
-}
-
-#[test]
 fn canonical_shard_encoding() {
     for s in [&[][..], &[0][..], &[0; 34][..], &[1; 33][..]] {
         assert_eq!(Shard::from_bytes(s), Err(Error::Encoding));
@@ -288,24 +180,7 @@ fn genesis_binds_the_start_and_scheme() {
     );
     assert!(Chain::resume(&g, State { time: 11, ..state }, &[]).is_err());
     assert!(Chain::resume(&g, state, &[[0; 32]]).is_err());
-    let entry = Entry {
-        shard: a,
-        round: 11,
-        previous: [0; 32],
-        root: [0; 32],
-        time: 11,
-    };
-    assert_eq!(
-        check_certificate(&state, &entry, None, None),
-        Coverage::Pending
-    );
     let states = [g.start(a).unwrap(), g.start(b).unwrap()];
-    let network = history::Network::new(&g, &states).unwrap();
-    let path = network.path(a).unwrap();
-    assert_eq!(
-        path.check_certificate(&network.state(), &state, &entry, None, None),
-        Coverage::Pending
-    );
     assert!(history::Network::new(&genesis(&[single]), &states).is_err());
     assert!(history::Network::new(&g, &[State { time: 12, ..state }, states[1]]).is_err());
 }
@@ -354,54 +229,6 @@ fn rejects_wrong_prefix_and_out_of_profile_envelopes() {
     opened.extend([0; 31]);
     opened.extend([1, 2, 0]);
     assert_eq!(advance(&mut chain, &first, &opened), Err(Error::Profile));
-}
-
-#[test]
-fn wrong_certificate_shard_is_refused() {
-    let v = vectors();
-    let entry = Entry::decode(&bytes(&v["entries"][0]["entry"])).unwrap();
-    let state = State::decode(&bytes(&v["entries"][0]["state"])).unwrap();
-    let mut list = Mmr::default();
-    list.append(&entry).unwrap();
-    let path = list.path(0).unwrap();
-    let other = Entry {
-        shard: Shard::from_bytes(&[0x40]).unwrap(),
-        round: entry.round + 1,
-        ..entry
-    };
-    assert_eq!(
-        check_certificate(&state, &other, Some((&entry, &path)), None),
-        Coverage::NotOnChain
-    );
-}
-
-#[test]
-fn newer_rounds_are_pending_regardless_of_paths() {
-    let v = vectors();
-    let rows = &v["entries"];
-    let tip = Entry::decode(&bytes(&rows[0]["entry"])).unwrap();
-    let state = State::decode(&bytes(&rows[0]["state"])).unwrap();
-    let change = Entry::decode(&bytes(&rows[1]["entry"])).unwrap();
-    let empty = Entry {
-        round: change.round + 1,
-        previous: change.root,
-        ..change
-    };
-    assert_ne!(empty.root, state.root);
-    let mut list = Mmr::default();
-    list.append(&tip).unwrap();
-    let path = list.path(0).unwrap();
-    let tip_path = Some((&tip, &path));
-    for certificate in [change, empty] {
-        for preceding in [None, tip_path] {
-            for next in [None, tip_path] {
-                assert_eq!(
-                    check_certificate(&state, &certificate, preceding, next),
-                    Coverage::Pending
-                );
-            }
-        }
-    }
 }
 
 #[cfg(feature = "replay")]
@@ -566,27 +393,8 @@ fn network_membership_binds_the_shard_and_chain() {
         bad.siblings.reverse();
         assert!(!bad.check(state, &checkpoint));
     }
-    let state = states.iter().find(|s| s.count == 1).unwrap();
-    let mut entry = Entry::decode(&bytes(&v["entries"][0]["entry"])).unwrap();
-    entry.shard = state.shard;
-    let mut list = Mmr::default();
-    list.append(&entry).unwrap();
-    let path = list.path(0).unwrap();
+    let state = &states[0];
     let network_path = network.path(state.shard).unwrap();
-    assert_eq!(
-        network_path.check_certificate(&checkpoint, state, &entry, Some((&entry, &path)), None),
-        Coverage::Changed
-    );
-    assert_eq!(
-        network_path.check_certificate(
-            &checkpoint,
-            state,
-            &Entry { time: 0, ..entry },
-            Some((&entry, &path)),
-            None
-        ),
-        Coverage::NotOnChain
-    );
     assert!(!network_path.check(
         state,
         &NetworkState {

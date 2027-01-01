@@ -8,7 +8,7 @@ mod prove;
 #[path = "../../../crates/history/src/replay.rs"]
 mod replay;
 
-use checkpoint_verifier::{Checkpoint, check_certificate, verify_checkpoint};
+use checkpoint_verifier::{Checkpoint, Outcome, check_certificate, verify_checkpoint};
 use prove::Options;
 use replay::{Mode, genesis_for, read_start};
 
@@ -61,8 +61,11 @@ fn run() -> Result<(), String> {
         }
         ("certificate", None, [object, certificate, path]) if verifies => {
             let checkpoint = check(&genesis, object)?;
-            let coverage = check_certificate(&checkpoint, &read(certificate)?, &read(path)?)?;
-            println!("{}", coverage.name());
+            let outcome = check_certificate(&checkpoint, &read(certificate)?, &read(path)?)?;
+            println!("{}", outcome.name());
+            if outcome == Outcome::Conflict {
+                std::process::exit(2);
+            }
             Ok(())
         }
         _ => Err(USAGE.into()),

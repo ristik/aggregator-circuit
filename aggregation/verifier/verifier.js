@@ -43,7 +43,8 @@ class Checkpoint {
    * Check a raw certificate with its path file. The caller authenticates the certificate.
    * @param {Uint8Array} certificate
    * @param {Uint8Array} path
-   * @returns {"matched" | "unchanged interval" | "pending"}
+   * @returns {"matched" | "unchanged interval" | "pending" | "conflict"}
+   * @throws {Refused} A reason that begins with "invalid path: " is about the path alone.
    */
   checkCertificate(certificate, path) {
     return call(this.#exports, "check_certificate", [certificate, path]);
