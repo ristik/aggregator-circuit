@@ -2,3 +2,4 @@ target/
 benchmarks/sp1/guest/elf/
 .DS_Store
 __pycache__/
+node_modules/
