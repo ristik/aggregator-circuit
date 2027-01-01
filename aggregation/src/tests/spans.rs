@@ -1,7 +1,7 @@
 //! Valid spans of every kind are proven and verified.
 use super::{shard::*, *};
 use crate::proof::EF;
-use crate::{Digest, Entry, Error, SHAPES, prove, public_values, verify, wire};
+use crate::{Digest, Entry, Error, SHAPES, fitting, prove, public_values, verify, wire};
 use p3_air::AirLayout;
 use p3_batch_stark::symbolic::get_log_num_quotient_chunks;
 use p3_lookup::LogUpGadget;
@@ -27,6 +27,24 @@ pub fn load(value: &Value) -> Vec<Step> {
 fn prove_steps(steps: &[Step]) -> Result<(State, Vec<u8>), Error> {
     let changes: Vec<_> = steps.iter().map(|s| (s.entry, &s.proof[..])).collect();
     prove(steps[0].start, &steps[0].peaks, &changes)
+}
+
+fn fitting_of(steps: &[Step]) -> Result<usize, Error> {
+    let changes: Vec<_> = steps.iter().map(|s| (s.entry, &s.proof[..])).collect();
+    fitting(steps[0].start, &steps[0].peaks, &changes)
+}
+
+/// Changes of one size: here one more than the search finds does not fit.
+#[test]
+fn fitting_span() {
+    let steps = steps(shard(ROOT), 460, 1);
+    let n = fitting_of(&steps).unwrap();
+    let fits = |steps: &[Step]| input(steps).fill().map(|_| ());
+    assert_eq!(fits(&steps[..n]), Ok(()));
+    assert_eq!(fits(&steps[..=n]), Err(Error::Capacity));
+    assert_eq!(fitting_of(&steps[n..]), Ok(steps.len() - n));
+    assert_eq!(fitting_of(&steps[..1]), Ok(1));
+    assert_eq!(fitting(steps[0].start, &[], &[]), Err(Error::Statement));
 }
 
 /// Prove through the public interface. The end must be the checker's.
@@ -210,6 +228,7 @@ fn every_layout_and_its_encoding() {
     }
     let too_long = steps(shard(ROOT), 1, 3000);
     assert_eq!(prove_steps(&too_long).err(), Some(Error::Capacity));
+    assert_eq!(fitting_of(&too_long), Err(Error::Capacity));
 }
 
 #[test]

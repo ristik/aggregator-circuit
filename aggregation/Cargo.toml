@@ -1,5 +1,5 @@
 [workspace]
-members = ["join"]
+members = ["join", "checkpoint"]
 resolver = "3"
 
 [package]

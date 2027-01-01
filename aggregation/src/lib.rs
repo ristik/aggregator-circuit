@@ -20,7 +20,7 @@ mod tests;
 pub use history::{Digest, Entry, State};
 pub use p3_koala_bear::KoalaBear as F;
 pub use proof::{prove, verify};
-pub use trace::public_values;
+pub use trace::{fitting, public_values};
 pub use wire::MAX_PROOF_BYTES;
 
 /// Base-2 logarithm of the height shared by all tables, and the number of Hash tables.

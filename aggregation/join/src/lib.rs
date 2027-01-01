@@ -23,7 +23,7 @@ pub use prover::{Proof, Prover, Role};
 pub use release::{
     Anchors, Checkpoint, HistoryObject, HistoryRole, Manifest, NetworkObject, NetworkRole, Pinned,
     Release, Schedule, Step, V2_MANIFEST, V2_PIN, check_chain, check_chain_history, check_history,
-    check_network, check_span,
+    check_network, check_span, resume_history, resume_network,
 };
 
 /// The field of the circuits: the challenge field of the span proof.
