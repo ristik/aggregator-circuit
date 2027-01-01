@@ -69,8 +69,8 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     store().map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Replay the changes of a shard after its kept history and cut them into spans, each as long
-/// as one span proof can be. The state at the cut must be the kept one.
+/// Replay the changes of a shard after its kept history and cut them into spans, each
+/// with as many as the search finds to fit one span proof. The state at the cut must be the kept one.
 fn cut<'a>(
     genesis: &Genesis,
     slot: usize,
@@ -107,7 +107,7 @@ fn cut<'a>(
     let mut spans = vec![];
     while let Some((next, _)) = rest.first() {
         let (start, peaks) = (chain.state(), chain.peaks().to_vec());
-        let length = span::longest(start, &peaks, rest).map_err(|e| match e {
+        let length = span::fitting(start, &peaks, rest).map_err(|e| match e {
             span::Error::Capacity => format!(
                 "shard {}: the change of round {} fits no layout of the span circuit and cannot \
                  be proven",
@@ -145,16 +145,9 @@ fn check_segment(weight: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// The end states of the first `n` shards that changed, and the anchors of all others.
-fn partial(anchors: &[State], ends: &[State], mut n: usize) -> Vec<State> {
-    let state = |(anchor, end): (&State, &State)| {
-        if anchor == end || n == 0 {
-            return *anchor;
-        }
-        n -= 1;
-        *end
-    };
-    anchors.iter().zip(ends).map(state).collect()
+/// The weight of a list of changed shards: every history and its merge leaf.
+fn list_weight(histories: impl IntoIterator<Item = u64>) -> u64 {
+    histories.into_iter().map(|weight| weight + 1).sum()
 }
 
 pub fn run(options: &Options) -> Result<(), String> {
@@ -163,6 +156,28 @@ pub fn run(options: &Options) -> Result<(), String> {
     let genesis = genesis_for(&options.start)?;
     let anchors = Anchors::genesis(&genesis)?;
     let release = Release::v2()?;
+
+    let place = |e| format!("{}: {e}", options.work.display());
+    fs::create_dir_all(&options.work).map_err(place)?;
+    // Only the kept files belong there: the object could take the place of one of them.
+    let parent = match options.object.parent() {
+        Some(parent) if parent != Path::new("") => parent,
+        _ => Path::new("."),
+    };
+    let parent = fs::canonicalize(parent)
+        .map_err(|e| format!("directory of {}: {e}", options.object.display()))?;
+    if parent == fs::canonicalize(&options.work).map_err(place)? {
+        return Err(format!(
+            "{}: the object must not lie in the working directory",
+            options.object.display()
+        ));
+    }
+    // The lock is held until the end of the run.
+    let directory = File::open(&options.work).map_err(place)?;
+    directory.try_lock().map_err(|e| match e {
+        TryLockError::WouldBlock => format!("{}: in use by another run", options.work.display()),
+        TryLockError::Error(e) => place(e),
+    })?;
 
     let start = Some(options.start.clone());
     let report = replay::files(&options.exports, options.mode, start, &[], true)?;
@@ -176,21 +191,16 @@ pub fn run(options: &Options) -> Result<(), String> {
     println!("seconds={:.1} replayed", seconds());
 
     // What is kept, checked first on its own and then against the replay.
-    let place = |e| format!("{}: {e}", options.work.display());
-    fs::create_dir_all(&options.work).map_err(place)?;
-    // The lock is held until the end of the run.
-    let directory = File::open(&options.work).map_err(place)?;
-    directory.try_lock().map_err(|e| match e {
-        TryLockError::WouldBlock => format!("{}: in use by another run", options.work.display()),
-        TryLockError::Error(e) => place(e),
-    })?;
     let refuse = |file: &Path, e: String| {
         format!(
             "{}: not a valid piece for this genesis and release: {e}",
             file.display()
         )
     };
+    let weight = |proof: &Proof| u64::from(proof.statement().weight());
     let mut shards = vec![];
+    // The weight of every history after this run.
+    let mut planned = vec![];
     let mut spans = vec![];
     for (slot, (shard, changes)) in genesis.shards().iter().zip(&changes).enumerate() {
         let file = options.work.join(format!("{}.history", name(shard)));
@@ -207,21 +217,21 @@ pub fn run(options: &Options) -> Result<(), String> {
             end.count,
             new.len()
         );
+        let kept = proof.as_ref().map_or(0, weight);
+        planned.push(kept + new.len() as u64);
         spans.extend(new);
         shards.push(Kept { file, end, proof });
     }
     let list_file = options.work.join("network.part");
-    let list = match read(&list_file)? {
+    let kept_list = match read(&list_file)? {
         Some(object) => Some(
             resume_network(&release, &genesis, &anchors, &object)
                 .map_err(|e| refuse(&list_file, e))?,
         ),
         None => None,
     };
-    let weights = shards.iter().flat_map(|s| &s.proof);
-    let weights = weights.map(|p| u64::from(p.statement().weight()));
-    let changed = changes.iter().filter(|c| !c.is_empty()).count();
-    check_segment(weights.sum::<u64>() + (spans.len() + changed) as u64)?;
+    planned.retain(|weight| *weight > 0);
+    check_segment(list_weight(planned))?;
 
     // The circuits take seconds and gigabytes, so they are built when a proof is needed.
     let prover = LazyCell::new(|| {
@@ -264,20 +274,30 @@ pub fn run(options: &Options) -> Result<(), String> {
         }
     }
 
-    // The list so far is of use if it holds the first changed shards in their present states.
-    let ends = shards.iter().map(|s| s.end).collect::<Vec<_>>();
-    let listed = |list: &(join::Checkpoint, Option<Proof>)| {
-        let ends = list.0.ends().iter().zip(anchors.states());
-        ends.filter(|(end, anchor)| end != anchor).count()
-    };
-    let list = list.filter(|l| l.0.ends() == partial(anchors.states(), &ends, listed(l)));
-    let done = list.as_ref().map_or(0, listed);
-    let mut list = list.and_then(|(_, proof)| proof);
-    let histories = shards.iter().flat_map(|s| &s.proof);
-    for (n, history) in (1..).zip(histories).skip(done) {
+    // Go on from the kept list if it holds the first changed shards in their present states
+    // and with the weights of their histories. Otherwise make the list again.
+    let changed = shards.iter().enumerate();
+    let changed = changed
+        .filter_map(|(slot, kept)| Some((slot, kept.end, kept.proof.as_ref()?)))
+        .collect::<Vec<_>>();
+    let (mut states, mut done, mut list) = (anchors.states().to_vec(), 0, None);
+    if let Some((checkpoint, Some(proof))) = kept_list {
+        let listed = checkpoint.ends().iter().zip(&states);
+        let listed = listed.filter(|(end, anchor)| end != anchor).count();
+        let mut prefix = states.clone();
+        let mut weights = vec![];
+        for (slot, end, history) in changed.iter().take(listed) {
+            prefix[*slot] = *end;
+            weights.push(weight(history));
+        }
+        if checkpoint.ends() == prefix && weight(&proof) == list_weight(weights) {
+            (states, done, list) = (prefix, listed, Some(proof));
+        }
+    }
+    for (n, (slot, end, history)) in (1..).zip(&changed).skip(done) {
         let prover = prover.as_ref().map_err(String::clone)?;
         let longer = prover.append(list.as_ref(), history)?;
-        let states = partial(anchors.states(), &ends, n);
+        states[*slot] = *end;
         let object = prover.network_object(Some(&longer), &states)?;
         write(&list_file, &object.encode())?;
         println!("seconds={:.1} merged={n}", seconds());
@@ -286,7 +306,7 @@ pub fn run(options: &Options) -> Result<(), String> {
 
     let object = match list {
         Some(_) => read(&list_file)?.ok_or("the finished list is gone")?,
-        None => NetworkObject::new(NetworkRole::Unchanged, &ends, 0, vec![])?.encode(),
+        None => NetworkObject::new(NetworkRole::Unchanged, &states, 0, vec![])?.encode(),
     };
     let checkpoint = check_network(&release, &genesis, &anchors, &object)?;
     if checkpoint.ends() != report.states || checkpoint.network() != expected {
@@ -301,6 +321,16 @@ pub fn run(options: &Options) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two histories of one and three wraps, then the largest list and one wrap more.
+    #[test]
+    fn weights() {
+        assert_eq!(list_weight([]), 0);
+        assert_eq!(list_weight([1, 3]), 6);
+        let most = (1 << 29) - 3;
+        assert_eq!(check_segment(list_weight([1, most])), Ok(()));
+        assert!(check_segment(list_weight([2, most])).is_err());
+    }
 
     #[test]
     fn full_segment() {

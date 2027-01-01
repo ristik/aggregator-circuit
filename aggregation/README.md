@@ -49,7 +49,7 @@ History opens the list of peaks, takes one pass of 65 rows for each change and c
 |2^14|4|100 changes with one leaf each, or 250 leaves in one change|
 |2^16|4|1,000 leaves in one change|
 
-A longer span can be split between any two changes that fit on their own. `longest` tells how many changes go into the next span. One change that does not fit cannot be split here. The upper limits are 1,006 changes, 65,536 tree operations, and four Hash tables of 65,536 rows, into which whole messages are packed.
+A longer span can be split between any two changes that fit on their own. `fitting` searches for a large number of changes that fit the next span. One change that does not fit cannot be split here. The upper limits are 1,006 changes, 65,536 tree operations, and four Hash tables of 65,536 rows, into which whole messages are packed.
 
 `prove` measures each tree proof against the rows that are left before it decodes it, and returns `Capacity` for too many operations. `verify` returns a panic as an error only if the final binary is built with `panic = "unwind"`. Aborts and exhausted memory are not caught.
 

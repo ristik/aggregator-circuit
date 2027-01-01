@@ -168,7 +168,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install
       - run: cargo clippy --locked --release -p checkpoint --all-targets -- -D warnings
-      - run: cargo test --locked --release -p checkpoint
+      # Each test holds the circuits in memory, so they run one at a time.
+      - run: cargo test --locked --release -p checkpoint -- --test-threads=1
   c-interface:
     strategy:
       matrix:

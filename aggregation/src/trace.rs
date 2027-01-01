@@ -120,10 +120,11 @@ impl Input {
     }
 }
 
-/// How many of the changes that follow `start`, from the first on, go into one proof. It
-/// counts rows and places messages as `prove` does, and makes no proof. `Capacity` if the
-/// first change alone fits no layout.
-pub fn longest(start: State, peaks: &[Digest], changes: &[(Entry, &[u8])]) -> Result<usize, Error> {
+/// A number of changes after `start`, from the first on, that fit one proof, found by binary
+/// search. It counts rows and places messages as `prove` does, and makes no proof. Messages
+/// are placed first fit, so a longer span might fit where a shorter one does not. The search
+/// does not look for such a case. `Capacity` if the first change alone fits no layout.
+pub fn fitting(start: State, peaks: &[Digest], changes: &[(Entry, &[u8])]) -> Result<usize, Error> {
     let fits = |n| {
         let input = Input::new(start, peaks, &changes[..n])?;
         let mut witness = Witness::default();

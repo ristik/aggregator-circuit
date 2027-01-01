@@ -169,6 +169,17 @@ fn refused(mut command: Command, reason: &str) {
     assert!(!text(&output.stdout).contains("circuits built"), "{reason}");
 }
 
+fn number(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes(bytes.try_into().unwrap())
+}
+
+/// Number of shards with a change in a network object, and the weight.
+fn listed(object: &[u8]) -> (usize, u32) {
+    let (ends, rest) = object[9..].split_at(96 * SHARDS.len());
+    let changed = ends.chunks(96).filter(|end| end[..8] != [0; 8]);
+    (changed.count(), number(&rest[..4]))
+}
+
 fn flipped(mut bytes: Vec<u8>, index: usize) -> Vec<u8> {
     bytes[index] ^= 1;
     bytes
@@ -187,11 +198,14 @@ fn stops_extension_and_refusals() {
     let first = || place.prove(genesis, "work", "first", "first.bin");
     place.stop_at(first(), "work/20.history");
     let history = place.read("work/20.history");
+    assert_eq!(history[5..13], 3u64.to_be_bytes());
+    assert!(!place.0.join("work/a0.history").exists());
     place.stop_at(first(), "work/network.part");
     assert!(!place.0.join("first.bin").exists());
+    assert_eq!(listed(&place.read("work/network.part")), (1, 2));
     // Role and weight of the third history: a join of two wraps.
     assert_eq!(place.read("work/a0.history")[4], 4);
-    assert_eq!(place.read("work/a0.history")[101..105], [2, 0, 0, 0]);
+    assert_eq!(number(&place.read("work/a0.history")[101..105]), 2);
     // A stop while a file is written leaves a part of it under the temporary name.
     fs::write(place.path("work/network.part.tmp"), "part").unwrap();
     let log = place.as_checker(&mut first(), "first");
@@ -205,6 +219,7 @@ fn stops_extension_and_refusals() {
         log.contains("merged=3") && !log.contains("merged=1"),
         "{log}"
     );
+    assert_eq!(listed(&place.read("first.bin")), (3, 1 + 1 + 2 + 3));
     place.as_checker(&mut place.check(genesis, "first.bin"), "first");
 
     // The extension proves the new changes only.
@@ -219,6 +234,7 @@ fn stops_extension_and_refusals() {
 
     // With everything kept the same command makes the same object and no proof.
     let object = place.read("second.bin");
+    assert_eq!(listed(&object), (3, 2 + 1 + 3 + 3));
     let log = place.as_checker(&mut second(), "second");
     assert!(!log.contains("circuits built"), "{log}");
     assert_eq!(place.read("second.bin"), object);
@@ -251,6 +267,12 @@ fn stops_extension_and_refusals() {
         place.prove("other.json", "work", "second", "refused.bin"),
         &format!("{invalid}proof: VerificationRejected"),
     );
+    fs::create_dir(place.path("list")).unwrap();
+    fs::write(place.path("list/network.part"), &list).unwrap();
+    refused(
+        place.prove("other.json", "list", "second", "refused.bin"),
+        "network.part: not a valid piece for this genesis and release: proof: VerificationRejected",
+    );
 
     // Exports that do not continue what is kept.
     refused(
@@ -266,6 +288,24 @@ fn stops_extension_and_refusals() {
     directory.lock().unwrap();
     refused(prove("work"), "work: in use by another run");
     drop(directory);
+
+    // An object in the working directory, under the name of a kept file or another one, and
+    // by other spellings of its path.
+    std::os::unix::fs::symlink(place.path("work"), place.path("link")).unwrap();
+    for object in [
+        "work/20.history",
+        "work/new.bin",
+        "./work/network.part",
+        "list/../work/network.part.tmp",
+        "link/network.part",
+    ] {
+        refused(
+            place.prove(genesis, "work", "second", object),
+            "the object must not lie in the working directory",
+        );
+    }
+    assert!(!place.0.join("work/new.bin").exists());
+    assert_eq!(place.read("work/network.part"), list);
     assert!(!place.0.join("refused.bin").exists());
     assert_eq!(place.read("work/20.history"), kept);
 
@@ -294,4 +334,30 @@ fn network_without_changes() {
     assert!(!log.contains("circuits built"), "{log}");
     assert_eq!(place.read("object.bin").len(), 17 + 96 * SHARDS.len());
     place.as_checker(&mut place.check("genesis.json", "object.bin"), "export");
+}
+
+/// Valid lists that are not the beginning of the one to make are replaced.
+#[test]
+fn lists_that_do_not_fit() {
+    let place = Place::new("lists");
+    let idle = [false, true, true, true];
+    place.export("one", 1, [1; 4], idle);
+    place.export("two", 1, [2, 1, 1, 1], idle);
+    let prove = |work: &str, export: &str| {
+        let mut command = place.prove("genesis.json", work, export, "object.bin");
+        let log = place.as_checker(&mut command, export);
+        assert!(log.contains("merged=1"), "{log}");
+        listed(&place.read("object.bin"))
+    };
+    // Both changes in one span.
+    assert_eq!(prove("whole", "two"), (1, 2));
+    let list = place.read("whole/network.part");
+
+    // A list with another end state than the history.
+    fs::create_dir(place.path("parts")).unwrap();
+    fs::write(place.path("parts/network.part"), &list).unwrap();
+    assert_eq!(prove("parts", "one"), (1, 2));
+    // The same end state, but the history now has two wraps and the list was made from one.
+    fs::write(place.path("parts/network.part"), &list).unwrap();
+    assert_eq!(prove("parts", "two"), (1, 3));
 }

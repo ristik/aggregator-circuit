@@ -537,8 +537,9 @@ impl Anchors {
     }
 
     fn start(&self, shard: Shard) -> Result<&State, String> {
-        let start = self.states.iter().find(|s| s.shard == shard);
-        start.ok_or("no such shard in the scheme".into())
+        // In scheme order, which is ascending.
+        let slot = self.states.binary_search_by_key(&shard, |s| s.shard);
+        Ok(&self.states[slot.map_err(|_| "no such shard in the scheme")?])
     }
 
     fn context(&self, release: &Release, genesis: &Genesis) -> Result<Key, String> {
