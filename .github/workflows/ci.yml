@@ -138,7 +138,8 @@ jobs:
       matrix:
         # Each test holds the circuits in memory, so they run one at a time.
         tests:
-          - "tests::chain tests::objects tests::operands tests::vectors"
+          # Everything that no other job names.
+          - "--skip tests::wrap --skip tests::network --skip tests::join --skip tests::segments"
           - "tests::wrap tests::network"
           - "tests::join"
           - "tests::segments::two_segments"

@@ -1,13 +1,13 @@
 //! A release (the pinned circuits), the final objects and the final checks.
 //!
 //! The verifier holds: the profile compiled into this code, the SHA-256 of the release
-//! manifest, and the genesis of the network. From these and from 96 bytes per shard it builds
-//! every element of the statement itself; nothing of the statement comes from the prover.
+//! manifest, and the genesis of the network. From these, from 96 bytes per shard and from the
+//! weight in the object it builds every element of the statement itself.
 
 use crate::circuit::{Outer, key_of, outer_config};
 use crate::profile::{
     KIND_CHANGES, Key, Layout, MAX_PROOF_BYTES, MAX_SEGMENT, MAX_SHARDS, MAX_WEIGHT, Profile,
-    Statement, context, list_step,
+    Statement, check_specification, context, list_step,
 };
 use crate::{DIGEST, F};
 use history::{Genesis, NETWORK_BYTES, Network, NetworkState, Shard, State};
@@ -66,7 +66,13 @@ impl Manifest {
         Self {
             format: FORMAT.into(),
             version: VERSION,
-            specification: profile.specification.escape_ascii().to_string(),
+            // ASCII, as every profile is checked: one character per byte. JSON escapes it.
+            specification: profile
+                .specification
+                .iter()
+                .copied()
+                .map(char::from)
+                .collect(),
             wraps: wraps.iter().map(hex::encode).collect(),
             merge_leaf: hex::encode(merge_leaf),
             join: hex::encode(join),
@@ -135,9 +141,7 @@ impl Release {
     /// Read a manifest. `sha256` is the verifier's pin and is compared before the bytes are
     /// decoded; `profile` is the verifier's own.
     pub fn load(bytes: &[u8], sha256: &[u8; 32], profile: &Profile) -> Result<Self, String> {
-        if !profile.specification.is_ascii() {
-            return Err("a specification ID is 15 ASCII bytes".into());
-        }
+        check_specification(profile.specification)?;
         let id: [u8; 32] = Sha256::digest(bytes).into();
         if id != *sha256 {
             return Err("the manifest is not the pinned one".into());
@@ -721,9 +725,7 @@ impl Schedule {
             if u32::try_from(i) != Ok(step.segment) {
                 return Err("schedule: segments must be numbered 0, 1, 2, ... in order".into());
             }
-            if !step.specification.is_ascii() {
-                return Err("schedule: a specification ID is 15 ASCII bytes".into());
-            }
+            check_specification(&step.specification).map_err(|e| format!("schedule: {e}"))?;
         }
         Ok(Self(steps))
     }

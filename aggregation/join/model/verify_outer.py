@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Second verifier of the final objects. It shares no code with the Rust one.
 
-Checks everything except the proofs: framing, states, genesis, schedule, context, list
-digests, network state and the statement that the proof must have. Section numbers refer
-to docs/join.md.
+Computes the outer values and the statement that the proof must have: framing, states,
+genesis, schedule, context, list digests and network state. Of a verifier description it
+checks header, lengths and the place of the key. The bodies of descriptions and proofs and
+the verification of proofs are left to the Rust verifier. Section numbers refer to
+docs/join.md.
 
 Usage: python3 model/verify_outer.py testdata/vectors
 """
@@ -184,7 +186,9 @@ def description_key(hexed):
 
 
 def encode_manifest(m):
-    q = json.dumps
+    def q(text):
+        return json.dumps(text, ensure_ascii=False)
+
     wraps = ",\n".join("    " + q(w) for w in m["wraps"])
     return ('{\n  "format": %s,\n  "version": %d,\n  "specification": %s,\n'
             '  "wraps": [\n%s\n  ],\n  "merge_leaf": %s,\n  "join": %s\n}\n'

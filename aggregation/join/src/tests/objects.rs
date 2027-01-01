@@ -15,23 +15,37 @@ fn set<'a>(at: usize, bytes: &'a [u8]) -> Edit<'a> {
     Box::new(move |b| b[at..at + bytes.len()].copy_from_slice(bytes))
 }
 
-/// Changes to an object whose weight stands at `at`, followed by the length and the proof.
-fn common<'a>(at: usize) -> Vec<(&'a str, Edit<'a>)> {
+const KIND: &str = "object: another kind or version";
+const ROLE: &str = "object: no such role";
+const WEIGHT: &str = "object: weight out of range";
+const LENGTH: &str = "object: proof length does not match";
+const PRESENT: &str = "object: a proof is present exactly when";
+const SLOTS: &str = "object: not one end state per shard";
+const TRUNCATED: &str = "object: truncated";
+
+/// Changes to an object whose weight stands at `at`, followed by the length and the proof,
+/// each with the reason of the refusal.
+fn common<'a>(at: usize) -> Vec<(&'a str, &'a str, Edit<'a>)> {
     vec![
-        ("one byte appended", Box::new(|b| b.push(0))),
-        ("last byte removed", Box::new(|b| b.truncate(b.len() - 1))),
-        ("first letter", set(0, b"V")),
-        ("version 1", set(3, &[1])),
-        ("version 3", set(3, &[3])),
-        ("role 5", set(4, &[5])),
-        ("role 255", set(4, &[255])),
-        ("no change, with a proof", set(4, &[0])),
-        ("weight 0 with a proof", set(at, &[0; 4])),
-        ("weight 2^29 + 1", set(at, &[1, 0, 0, 0x20])),
-        ("proof length one more", set(at + 4, &[101])),
-        ("proof length one less", set(at + 4, &[99])),
+        ("one byte appended", LENGTH, Box::new(|b| b.push(0))),
+        (
+            "last byte removed",
+            LENGTH,
+            Box::new(|b| b.truncate(b.len() - 1)),
+        ),
+        ("first letter", KIND, set(0, b"V")),
+        ("version 1", KIND, set(3, &[1])),
+        ("version 3", KIND, set(3, &[3])),
+        ("role 5", ROLE, set(4, &[5])),
+        ("role 255", ROLE, set(4, &[255])),
+        ("no change, with a proof", WEIGHT, set(4, &[0])),
+        ("weight 0 with a proof", WEIGHT, set(at, &[0; 4])),
+        ("weight 2^29 + 1", WEIGHT, set(at, &[1, 0, 0, 0x20])),
+        ("proof length one more", LENGTH, set(at + 4, &[101])),
+        ("proof length one less", LENGTH, set(at + 4, &[99])),
         (
             "no proof under the same role",
+            PRESENT,
             Box::new(move |b| {
                 b.truncate(at + 4);
                 b.extend([0; 4]);
@@ -39,15 +53,24 @@ fn common<'a>(at: usize) -> Vec<(&'a str, Edit<'a>)> {
         ),
         (
             "a proof of 2^20 + 1 bytes",
+            "object: proof too long",
             Box::new(move |b| {
                 b.truncate(at + 4);
                 b.extend((MAX_PROOF_BYTES as u32 + 1).to_le_bytes());
                 b.resize(at + 8 + MAX_PROOF_BYTES + 1, 0);
             }),
         ),
-        ("cut after the header", Box::new(|b| b.truncate(5))),
-        ("cut inside an end state", Box::new(|b| b.truncate(40))),
-        ("empty", Box::new(Vec::clear)),
+        (
+            "cut after the header",
+            TRUNCATED,
+            Box::new(|b| b.truncate(5)),
+        ),
+        (
+            "cut inside an end state",
+            TRUNCATED,
+            Box::new(|b| b.truncate(40)),
+        ),
+        ("empty", TRUNCATED, Box::new(Vec::clear)),
     ]
 }
 
@@ -71,13 +94,11 @@ fn objects() {
     );
     let at = 5 + SUFFIX;
     let mut edits = common(at);
-    edits.push(("the letters of a network object", set(2, b"N")));
-    for (name, edit) in &edits {
+    edits.push(("the letters of a network object", KIND, set(2, b"N")));
+    for (name, why, edit) in &edits {
         let mut bytes = good.clone();
         edit(&mut bytes);
-        cases.refused(&format!("history object: {name}"), "object:", || {
-            history(&bytes)
-        });
+        cases.refused(&format!("history object: {name}"), why, || history(&bytes));
     }
     let start = net.states(&[0; 4])[0];
     let idle = HistoryObject::new(HistoryRole::Unchanged, &start, 0, vec![])
@@ -85,16 +106,21 @@ fn objects() {
         .encode();
     assert_eq!(idle.len(), 109);
     cases.accepted("history object without a change", || history(&idle));
-    for (name, at, bytes) in [
-        ("weight 1", at, &[1][..]),
-        ("another number of changes", 12, &[1]),
-        ("the role of the join", 4, &[4]),
+    for (name, why, at, bytes) in [
+        ("weight 1", WEIGHT, at, &[1][..]),
+        (
+            "another number of changes",
+            "no proof, but the end state is not",
+            12,
+            &[1],
+        ),
+        ("the role of the join", WEIGHT, 4, &[4]),
     ] {
         let mut object = idle.clone();
         set(at, bytes)(&mut object);
         cases.refused(
             &format!("history object without a change: {name}"),
-            "",
+            why,
             || history(&object),
         );
     }
@@ -104,11 +130,11 @@ fn objects() {
         2,
         PROOF.to_vec(),
     );
-    cases.refused("history object of a wrap with weight 2", "", || {
-        let reason = history(&wrapped?.encode()).unwrap_err();
-        // Only the proof can tell, or the check of the weight before it.
-        Err::<(), _>(reason)
-    });
+    cases.refused(
+        "history object of a wrap with weight 2",
+        "the weight does not fit the role",
+        || history(&wrapped?.encode()),
+    );
 
     let network =
         |object: &[u8]| check_network(&RELEASE, &net.genesis, &anchors, object).map(|_| ());
@@ -122,37 +148,34 @@ fn objects() {
     );
     let at = 9 + 4 * SUFFIX;
     let mut edits = common(at);
-    edits.extend::<Vec<(&str, Edit<'_>)>>(vec![
-        ("the letters of a history object", set(2, b"H")),
-        ("role 3", set(4, &[3])),
-        ("five slots, four end states", set(5, &[5])),
+    edits.extend::<Vec<(&str, &str, Edit<'_>)>>(vec![
+        ("the letters of a history object", KIND, set(2, b"H")),
+        ("role 3", ROLE, set(4, &[3])),
+        ("five slots, four end states", SLOTS, set(5, &[5])),
         (
             "five slots, five end states",
+            SLOTS,
             Box::new(move |b| {
                 b[5] = 5;
                 let extra = b[9..9 + SUFFIX].to_vec();
                 b.splice(at..at, extra);
             }),
         ),
-        ("three slots, four end states", set(5, &[3])),
+        ("three slots, four end states", SLOTS, set(5, &[3])),
         (
             "three slots, three end states",
+            SLOTS,
             Box::new(move |b| {
                 b[5] = 3;
                 b.drain(at - SUFFIX..at);
             }),
         ),
-        ("2^32 - 1 slots", set(5, &[0xff; 4])),
+        ("2^32 - 1 slots", SLOTS, set(5, &[0xff; 4])),
     ]);
-    for (name, edit) in &edits {
+    for (name, why, edit) in &edits {
         let mut bytes = good.clone();
         edit(&mut bytes);
-        cases.refused(&format!("network object: {name}"), "", || {
-            match network(&bytes) {
-                Err(e) if e.starts_with("proof:") => Ok(()),
-                other => other,
-            }
-        });
+        cases.refused(&format!("network object: {name}"), why, || network(&bytes));
     }
     cases.finish();
 }
@@ -175,15 +198,17 @@ fn manifest() {
     let sha256 = |bytes: &[u8]| -> [u8; 32] { Sha256::digest(bytes).into() };
     let mut cases = Cases::default();
     cases.accepted("the release", Release::v2);
-    cases.refused("another pin", "", || {
+    cases.refused("another pin", "the manifest is not the pinned one", || {
         Release::load(V2_MANIFEST, &[0; 32], &v2)
     });
     let mut digit = V2_MANIFEST.to_vec();
     let middle = digit.len() / 2;
     digit[middle] = if digit[middle] == b'0' { b'1' } else { b'0' };
-    cases.refused("one digit changed", "", || {
-        Release::load(&digit, &V2_PIN, &v2)
-    });
+    cases.refused(
+        "one digit changed",
+        "the manifest is not the pinned one",
+        || Release::load(&digit, &V2_PIN, &v2),
+    );
     // From here on the pin is the SHA-256 of the changed bytes.
     let text = std::str::from_utf8(V2_MANIFEST).unwrap();
     let manifest: Manifest = serde_json::from_slice(V2_MANIFEST).unwrap();
@@ -193,45 +218,72 @@ fn manifest() {
         f(&mut m);
         m.encode()
     };
+    const ENCODING: &str = "the manifest is not in its one encoding";
+    const FORMAT: &str = "manifest of another format or version";
+    const WRAPS: &str = "the manifest must have one wrap per layout";
+    const SAME: &str = "two pinned circuits have the same key";
     let twice = text.replacen("\"version\": 2,", "\"version\": 2,\n  \"version\": 2,", 1);
-    for (name, bytes) in [
-        ("a space appended", format!("{text} ").into_bytes()),
-        ("compact JSON", serde_json::to_vec(&manifest).unwrap()),
+    for (name, why, bytes) in [
+        (
+            "a space appended",
+            ENCODING,
+            format!("{text} ").into_bytes(),
+        ),
+        (
+            "compact JSON",
+            ENCODING,
+            serde_json::to_vec(&manifest).unwrap(),
+        ),
         (
             "an unknown field",
+            "manifest: unknown field",
             text.replacen('{', "{\n  \"note\": \"x\",", 1).into_bytes(),
         ),
-        ("a field twice", twice.into_bytes()),
-        ("version 3", changed(&|m| m.version = 3)),
+        (
+            "a field twice",
+            "manifest: duplicate field",
+            twice.into_bytes(),
+        ),
+        ("version 3", FORMAT, changed(&|m| m.version = 3)),
         (
             "another format",
+            FORMAT,
             changed(&|m| m.format = "unicity-join".into()),
         ),
         (
             "another specification",
+            "manifest of another specification",
             changed(&|m| m.specification = "unicity-join-t2".into()),
         ),
-        ("two wraps", changed(&|m| m.wraps.truncate(2))),
-        ("four wraps", changed(&|m| m.wraps.push(m.wraps[0].clone()))),
+        ("two wraps", WRAPS, changed(&|m| m.wraps.truncate(2))),
+        (
+            "four wraps",
+            WRAPS,
+            changed(&|m| m.wraps.push(m.wraps[0].clone())),
+        ),
         (
             "the same wrap twice",
+            SAME,
             changed(&|m| m.wraps[1] = m.wraps[0].clone()),
         ),
         (
             "the merge leaf as the join",
+            SAME,
             changed(&|m| m.join = m.merge_leaf.clone()),
         ),
         (
             "a description cut short",
+            "Truncated",
             changed(&|m| m.join.truncate(m.join.len() - 2)),
         ),
         (
             "a description in upper case",
+            ENCODING,
             changed(&|m| m.join = m.join.to_uppercase()),
         ),
-        ("empty", vec![]),
+        ("empty", "manifest: EOF", vec![]),
     ] {
-        cases.refused(&format!("manifest: {name}"), "", || {
+        cases.refused(&format!("manifest: {name}"), why, || {
             Release::load(&bytes, &sha256(&bytes), &v2)
         });
     }
@@ -246,15 +298,55 @@ fn manifest() {
         },
         ..v2
     };
-    for (name, profile) in [
-        ("heights", heights),
-        ("queries", queries),
-        ("specification", SECOND),
+    for (name, why, profile) in [
+        (
+            "heights",
+            "a pinned circuit does not have the table heights",
+            heights,
+        ),
+        ("queries", "TypedConfigMismatch", queries),
+        ("specification", "manifest of another specification", SECOND),
     ] {
-        cases.refused(&format!("a profile with other {name}"), "", || {
+        cases.refused(&format!("a profile with other {name}"), why, || {
             Release::load(V2_MANIFEST, &V2_PIN, &profile)
         });
     }
+    cases.finish();
+}
+
+/// The manifest names the bytes of the specification ID, whatever JSON has to escape.
+#[test]
+fn specification_bytes() {
+    let v2: Manifest = serde_json::from_slice(V2_MANIFEST).unwrap();
+    let bytes = |text: &String| hex::decode(text).unwrap();
+    let wraps = v2.wraps.iter().map(bytes).collect::<Vec<_>>();
+    let mut cases = Cases::default();
+    let profile = Profile {
+        specification: b"\"\\/\n\x01\x1f\x7f uniJ_v9",
+        ..Profile::V2
+    };
+    let manifest = Manifest::new(&profile, &wraps, &bytes(&v2.merge_leaf), &bytes(&v2.join));
+    assert_eq!(manifest.specification.as_bytes(), profile.specification);
+    let text = String::from_utf8(manifest.encode()).unwrap();
+    let line = "\n  \"specification\": \"\\\"\\\\/\\n\\u0001\\u001f\x7f uniJ_v9\",\n";
+    assert!(text.contains(line));
+    cases.accepted("an ID that JSON escapes", || {
+        Release::load(text.as_bytes(), &manifest.id(), &profile)
+    });
+    let profile = Profile {
+        specification: b"unicity-join-v\xb2",
+        ..Profile::V2
+    };
+    let why = "a specification ID is 15 ASCII bytes";
+    cases.refused("building for an ID that is not ASCII", why, || {
+        Prover::new(profile)
+    });
+    cases.refused("loading for an ID that is not ASCII", why, || {
+        Release::load(V2_MANIFEST, &V2_PIN, &profile)
+    });
+    cases.refused("a context for an ID that is not ASCII", why, || {
+        context(profile.specification, &[0; 32], 0)
+    });
     cases.finish();
 }
 
@@ -283,7 +375,7 @@ fn limits() {
     cases.accepted("2^16 slots", || network(MAX_SHARDS));
     cases.refused("no slot", "shard scheme", || network(0));
     cases.refused("2^16 + 1 slots", "shard scheme", || network(MAX_SHARDS + 1));
-    cases.refused("decoding for 2^16 + 1 slots", "", || {
+    cases.refused("decoding for 2^16 + 1 slots", "shard scheme", || {
         let mut bytes = b"UJN\x02\x02".to_vec();
         bytes.extend((MAX_SHARDS as u32 + 1).to_le_bytes());
         NetworkObject::decode(&bytes, MAX_SHARDS + 1)

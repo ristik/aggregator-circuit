@@ -10,6 +10,11 @@ use p3_batch_stark::{ProverData, StarkInstance, prove_batch, verify_batch};
 use p3_lookup::InteractionBuilder;
 use span::adapter::{Config, Settings, Table, config_with, settings};
 
+/// The prover replays the span proof before it fills the circuit, so a changed proof stops
+/// there, nearly always at the 16 bits of query work. Cases of the circuit alone pass the
+/// replay by another proof and name what the circuit does.
+const REPLAY: &str = "witness: ";
+
 /// The tables of the span proof with one further true constraint, or with further public
 /// values in the Tree table.
 #[derive(Clone, Copy)]
@@ -209,27 +214,29 @@ fn refusals_of_the_wrap() {
         cases.refused(&format!("{name}: span verifier"), "span:", || {
             native(&opened)
         });
-        cases.refused(&format!("{name}: wrap"), "witness:", || {
+        cases.refused(&format!("{name}: wrap"), REPLAY, || {
             wrap.prove(&opened, context, key)
         });
-        cases.refused(&format!("{name}: wrap circuit"), "witness:", || {
+        cases.refused(&format!("{name}: wrap circuit"), CONFLICT, || {
             circuit(&opened, &good, settings(), layout.config)
         });
     }
     // These values are no inputs of the circuit: reading the proof must refuse them.
     type Plain<T> = fn(&mut T);
-    let edits: [(&str, Plain<Opened>); 3] = [
-        ("batch work value", |o| {
+    let edits: [(&str, &str, Plain<Opened>); 3] = [
+        ("batch work value", "witness: NonCanonicalPowWitness", |o| {
             o.proof.opening_proof.batch_pow_witness = F::ONE
         }),
-        ("opening point work value", |o| {
-            o.proof.ood_pow_witness = F::ONE
-        }),
-        ("lookup work value", |o| {
+        (
+            "opening point work value",
+            "witness: InvalidPowWitness",
+            |o| o.proof.ood_pow_witness = F::ONE,
+        ),
+        ("lookup work value", "witness: InvalidPowWitness", |o| {
             o.proof.lookup_pow_witness = Some(F::ONE)
         }),
     ];
-    for (name, edit) in edits {
+    for (name, why, edit) in edits {
         let mut opened = duplicate(&good);
         edit(&mut opened);
         cases.refused(
@@ -237,20 +244,30 @@ fn refusals_of_the_wrap() {
             "span:",
             || native(&opened),
         );
-        cases.refused(&format!("{name}, needs no work: wrap"), "witness:", || {
+        cases.refused(&format!("{name}, needs no work: wrap"), why, || {
             wrap.prove(&opened, context, key)
         });
     }
 
     // Proofs that are valid under other settings or for other tables.
     let filled = [fill(&changes[..1]), fill(&changes[1..2])];
-    let weaker: [(&str, Plain<Settings>); 2] = [
-        ("8 instead of 16 work bits", |s| {
-            s.query_proof_of_work_bits = 8
-        }),
-        ("89 instead of 90 queries", |s| s.num_queries = 89),
+    // The circuit has inputs for 90 queries, so 89 do not even fill them.
+    let weaker: [(&str, &str, &str, Plain<Settings>); 2] = [
+        (
+            // A proof with one bit has all 16 by chance in one of 2^15 cases.
+            "1 instead of 16 work bits",
+            "witness: InvalidPowWitness(Query)",
+            CONFLICT,
+            |s| s.query_proof_of_work_bits = 1,
+        ),
+        (
+            "89 instead of 90 queries",
+            "witness: CommitPhaseQueryCountMismatch",
+            "witness: PrivateInputLengthMismatch",
+            |s| s.num_queries = 89,
+        ),
     ];
-    for (name, edit) in weaker {
+    for (name, replay, circuit_why, edit) in weaker {
         let other = || {
             let mut settings = settings();
             edit(&mut settings.1);
@@ -261,10 +278,10 @@ fn refusals_of_the_wrap() {
         cases.refused(&format!("{name}: span verifier"), "span:", || {
             native(&opened)
         });
-        cases.refused(&format!("{name}: wrap"), "", || {
+        cases.refused(&format!("{name}: wrap"), replay, || {
             wrap.prove(&opened, context, key)
         });
-        cases.refused(&format!("{name}: wrap circuit"), "", || {
+        cases.refused(&format!("{name}: wrap circuit"), circuit_why, || {
             circuit(&opened, &opened, other(), &other_config)
         });
     }
@@ -274,7 +291,7 @@ fn refusals_of_the_wrap() {
         "span:",
         || native(&opened),
     );
-    cases.refused("other constraints, same shape: wrap", "witness:", || {
+    cases.refused("other constraints, same shape: wrap", CONFLICT, || {
         wrap.prove(&opened, context, key)
     });
     let [mut mixed, other] = filled;
@@ -291,11 +308,11 @@ fn refusals_of_the_wrap() {
         "span:",
         || native(&opened),
     );
-    cases.refused("lookup sums that do not balance: wrap", "witness:", || {
+    cases.refused("lookup sums that do not balance: wrap", CONFLICT, || {
         wrap.prove(&opened, context, key)
     });
 
-    // A span proof of another layout.
+    // A span proof of another layout: the circuit has another number of inputs.
     let medium = adapter::sample(1).unwrap();
     for (name, wrap, opened) in [
         ("2^14 proof given to the 2^12 wrap", 0, &medium),
@@ -308,14 +325,18 @@ fn refusals_of_the_wrap() {
         });
         let statement = Statement::changes(&opened.public[0], context, key, 1).unwrap();
         let layout = adapter::layout(opened.layout).unwrap();
-        cases.refused(&format!("{name}: circuit"), "", || {
-            let host = Host {
-                opened,
-                config: layout.config,
-                settings: settings(),
-            };
-            wrap.prove_from(&layout, layout.tables, opened, &host, &statement)
-        });
+        cases.refused(
+            &format!("{name}: circuit"),
+            "witness: PublicInputLengthMismatch",
+            || {
+                let host = Host {
+                    opened,
+                    config: layout.config,
+                    settings: settings(),
+                };
+                wrap.prove_from(&layout, layout.tables, opened, &host, &statement)
+            },
+        );
     }
     cases.finish();
 }

@@ -5,6 +5,7 @@ use super::*;
 use crate::circuit::{Outer, key_of, outer_config};
 use crate::node::{JOIN_INPUTS, Join, Template};
 use crate::profile::{CONTEXT, END, KEY, MAX_WEIGHT, START, STATE, WEIGHT};
+use crate::release::SUFFIX;
 use crate::wrap::{Host, Wrap};
 use p3_field::BasedVectorSpace;
 
@@ -179,7 +180,7 @@ fn what_two_children_have_in_common() {
     let ends = |i: usize| changes[i].end;
     cases.accepted("history of one span", || h.check(&g[0], &ends(0)));
     cases.accepted("history of two spans", || h.check(&j01, &ends(1)));
-    cases.refused("history that starts at a later state", "proof:", || {
+    cases.refused("history that starts at a later state", REJECTED, || {
         h.check(&j23, &ends(3))
     });
     let span = |start: &State, proof: &Proof, end: &State| {
@@ -191,7 +192,7 @@ fn what_two_children_have_in_common() {
     });
     let mut root = ends(1);
     root.root[9] ^= 1;
-    cases.refused("history with another end root", "proof:", || {
+    cases.refused("history with another end root", REJECTED, || {
         h.check(&j01, &root)
     });
     // The span proof leaves the start time to its caller.
@@ -205,10 +206,10 @@ fn what_two_children_have_in_common() {
     });
     cases.refused(
         "start one second after the genesis, as a history",
-        "proof:",
+        REJECTED,
         || h.check(&late_wrap, &end),
     );
-    cases.refused("  joined with the next change", "proof:", || {
+    cases.refused("  joined with the next change", REJECTED, || {
         h.check(&prover.join(&late_wrap, &g[1])?, &ends(1))
     });
 
@@ -218,11 +219,11 @@ fn what_two_children_have_in_common() {
         ("a span joined with itself", &g[0], &g[0]),
         ("a join joined with its own left child", &j01, &g[0]),
     ] {
-        cases.refused(name, "witness:", || pair(l, r));
+        cases.refused(name, CONFLICT, || pair(l, r));
     }
     cases.refused(
         "states do not connect, middle from the right child",
-        "witness:",
+        CONFLICT,
         || {
             let mut own = own(&g[0], &g[2]);
             own[OWN_MIDDLE..OWN_END].copy_from_slice(&g[2].statement.elements()[START..END]);
@@ -266,27 +267,23 @@ fn what_two_children_have_in_common() {
     ] {
         let mut own = honest.clone();
         own[index] += F::ONE;
-        cases.refused(&format!("own input: {name}"), "witness:", || {
+        cases.refused(&format!("own input: {name}"), CONFLICT, || {
             given(&g[0], &g[1], &own)
         });
-        cases.refused(
-            &format!("own input and digests: {name}"),
-            "witness:",
-            || {
-                let [left, right] = children(&own);
-                let (mut l, mut r) = (child(prover, &g[0]), child(prover, &g[1]));
-                l.stated = left.digest();
-                r.stated = right.digest();
-                prover.join.prove(&l, &r, &lift(&own))
-            },
-        );
+        cases.refused(&format!("own input and digests: {name}"), CONFLICT, || {
+            let [left, right] = children(&own);
+            let (mut l, mut r) = (child(prover, &g[0]), child(prover, &g[1]));
+            l.stated = left.digest();
+            r.stated = right.digest();
+            prover.join.prove(&l, &r, &lift(&own))
+        });
     }
     // The sponge reads base elements only. Nothing but the lookups of the proof refuses the
     // first two; the weight is taken apart into bits.
     for (name, index, why) in [
         ("context", 3, "verifier:"),
         ("right end: root", OWN_END + 9, "verifier:"),
-        ("left weight", JOIN_INPUTS - 2, "witness:"),
+        ("left weight", JOIN_INPUTS - 2, CONFLICT),
     ] {
         cases.refused(
             &format!("own input outside the base field: {name}"),
@@ -303,7 +300,7 @@ fn what_two_children_have_in_common() {
     let mut changed = copy(&g[1].proof);
     let values = &mut changed.proof.opened_values.instances[2].base_opened_values;
     values.trace_local[7] += Challenge::ONE;
-    cases.refused("child proof with a changed value", "witness:", || {
+    cases.refused("child proof with a changed value", CONFLICT, || {
         let mut right = child(prover, &g[1]);
         right.proof = &changed;
         prover
@@ -323,11 +320,9 @@ fn what_two_children_have_in_common() {
             named(child(prover, &g[1]), 1),
         ),
     ] {
-        cases.refused(name, "witness:", || {
-            prover.join.prove(&l, &r, &lift(&honest))
-        });
+        cases.refused(name, CONFLICT, || prover.join.prove(&l, &r, &lift(&honest)));
     }
-    cases.refused("join named as a wrap", "witness:", || {
+    cases.refused("join named as a wrap", CONFLICT, || {
         prover.join.prove(
             &named(child(prover, &j01), 0),
             &child(prover, &g[2]),
@@ -354,7 +349,50 @@ fn what_two_children_have_in_common() {
             0,
         ),
     ] {
-        cases.refused(name, "proof:", || h.object(role, proof, &ends(end)));
+        cases.refused(name, REJECTED, || h.object(role, proof, &ends(end)));
+    }
+    cases.finish();
+}
+
+/// Two finished proofs for the same three changes, of weights 3 and 2. The final verifier
+/// takes the weight from the object: each proof passes with its own weight only.
+#[test]
+fn two_weights_of_one_history() {
+    let prover = &*PROVER;
+    let h = Histories::new();
+    let (changes, context, id) = (&h.net.shards[0][..3], h.net.context(0), h.net.ids()[0]);
+    // Three wraps, from the vectors.
+    let three = include_bytes!("../../testdata/vectors/history-join.history.bin");
+    // The first two changes under one wrap.
+    let parts = [&changes[..2], &changes[2..]].map(|c| wrap(prover, c, context));
+    let two = prover.join(&parts[0], &parts[1]).unwrap();
+    let vector = span::public_values(changes[0].start, changes[2].end).unwrap();
+    let stated = |weight| Statement::changes(&vector, context, prover.key(), weight).unwrap();
+    assert_eq!(two.statement, stated(2));
+    assert_eq!(
+        stated(3).elements()[..WEIGHT],
+        stated(2).elements()[..WEIGHT]
+    );
+
+    let two = prover.history_object(&two, &changes[2].end).unwrap();
+    let weight = 5 + SUFFIX;
+    let mut cases = Cases::default();
+    for (own, object) in [(3u32, three.to_vec()), (2, two.encode())] {
+        assert_eq!(object[weight..weight + 4], own.to_le_bytes());
+        for claimed in [3u32, 2] {
+            let mut object = object.clone();
+            object[weight..weight + 4].copy_from_slice(&claimed.to_le_bytes());
+            let name = format!("proof of weight {own}, object of weight {claimed}");
+            let check = || check_history(&RELEASE, &h.net.genesis, &h.anchors, id, &object);
+            if claimed == own {
+                cases.accepted(&name, || {
+                    assert_eq!(check()?, changes[2].end);
+                    Ok(())
+                });
+            } else {
+                cases.refused(&name, REJECTED, check);
+            }
+        }
     }
     cases.finish();
 }
@@ -406,7 +444,7 @@ fn keys_and_contexts() {
         ),
         ("foreign child, no key named", real, vec![false; 5]),
     ] {
-        cases.refused(name, "witness:", || {
+        cases.refused(name, CONFLICT, || {
             join(
                 &g[0],
                 &outside(&f1, &marked, given, selectors),
@@ -420,7 +458,7 @@ fn keys_and_contexts() {
     let (g0, f1) = (carrying(0, context, difference), foreign(1, difference));
     cases.refused(
         "two keys named that add up to the foreign key",
-        "witness:",
+        CONFLICT,
         || {
             let selectors = vec![true, false, false, false, true];
             join(&g0, &outside(&f1, &marked, real, selectors), &f1.statement)
@@ -441,23 +479,23 @@ fn keys_and_contexts() {
     };
     cases.refused(
         "a join that carries the foreign key: history check",
-        "proof:",
+        REJECTED,
         || h.check(&bad, &ends(1)),
     );
     cases.refused(
         "  as a child of a join that carries the right key",
-        "witness:",
+        CONFLICT,
         || given(&bad, &g[2], &replaced(own(&bad, &g[2]), OWN_KEY, key)),
     );
     let g2x = carrying(2, context, foreign_key);
     cases.refused(
         "  as a child of a join that carries the foreign key",
-        "witness:",
+        CONFLICT,
         || pair(&bad, &g2x),
     );
     cases.refused(
         "a wrap that carries the foreign key: history check",
-        "proof:",
+        REJECTED,
         || h.check(&g0x, &ends(0)),
     );
     let g1x = carrying(1, context, foreign_key);
@@ -470,7 +508,7 @@ fn keys_and_contexts() {
         ),
         ("the join carries a third key", &g[1], ZERO),
     ] {
-        cases.refused(name, "witness:", || {
+        cases.refused(name, CONFLICT, || {
             given(&g[0], r, &replaced(own(&g[0], r), OWN_KEY, carried))
         });
     }
@@ -491,7 +529,7 @@ fn keys_and_contexts() {
     ] {
         assert_ne!(other, context);
         let proof = carrying(0, other, key);
-        cases.refused(&format!("context of {name}"), "proof:", || {
+        cases.refused(&format!("context of {name}"), REJECTED, || {
             h.check(&proof, &ends(0))
         });
     }
@@ -516,30 +554,32 @@ fn keys_and_contexts() {
             next,
         ),
     ] {
-        cases.refused(name, "witness:", || {
+        cases.refused(name, CONFLICT, || {
             given(l, r, &replaced(own(l, r), OWN_CONTEXT, stated))
         });
     }
     let n01 = prover.join(&n0, &n1).unwrap();
     cases.refused(
         "join of segment 1, history check in segment 0",
-        "proof:",
+        REJECTED,
         || h.check(&n01, &ends(1)),
     );
     cases.refused(
         "join of segment 1 joined with a span of segment 0",
-        "witness:",
+        CONFLICT,
         || pair(&n01, &g[2]),
     );
     let object = prover.history_object(&j01, &ends(1)).unwrap().encode();
     let id = h.net.ids()[0];
     let anchors = Anchors::genesis(&other).unwrap();
-    cases.refused("the verifier has another genesis", "proof:", || {
+    cases.refused("the verifier has another genesis", REJECTED, || {
         check_history(&RELEASE, &other, &anchors, id, &object)
     });
-    cases.refused("anchors of another genesis", "", || {
-        check_history(&RELEASE, &h.net.genesis, &anchors, id, &object)
-    });
+    cases.refused(
+        "anchors of another genesis",
+        "anchors of another genesis",
+        || check_history(&RELEASE, &h.net.genesis, &anchors, id, &object),
+    );
 
     // A merge leaf takes the same rules from `child`.
     let pinned = Layout::ALL.len();
@@ -557,17 +597,17 @@ fn keys_and_contexts() {
         let claimed = with(&g[0].statement, at, g[0].statement.elements()[at] + F::ONE);
         cases.refused(
             &format!("merge leaf that states another {name}"),
-            "witness:",
+            CONFLICT,
             || leaf(&prover.input(&g[0], pinned), &claimed),
         );
     }
-    cases.refused("merge leaf over a foreign child", "witness:", || {
+    cases.refused("merge leaf over a foreign child", CONFLICT, || {
         let f0 = foreign(0, key);
         leaf(&outside(&f0, &marked, real, only(0, 4)), &f0.statement)
     });
     cases.refused(
         "merge leaf over a join that carries the foreign key",
-        "witness:",
+        CONFLICT,
         || leaf(&prover.input(&bad, pinned), &bad.statement),
     );
     cases.finish();
@@ -603,7 +643,7 @@ fn another_shard_and_the_largest_weight() {
     });
     cases.refused(
         "the right child continues the state under another shard",
-        "witness:",
+        CONFLICT,
         || prove(&join, (&plain[0], small, 0), (&other_shard, &shifted, 1), 3),
     );
     drop((join, shifted));
@@ -627,10 +667,10 @@ fn another_shard_and_the_largest_weight() {
         assert_eq!(statement.weight(), MAX_WEIGHT);
         Ok(())
     });
-    cases.refused("weights 2^29 and 1", "witness:", || {
+    cases.refused("weights 2^29 and 1", CONFLICT, || {
         prove(&join, (&f0, &full, 2), (&plain[1], small, 0), 4)
     });
-    cases.refused("weights 2^29 and 2^28", "witness:", || {
+    cases.refused("weights 2^29 and 2^28", CONFLICT, || {
         prove(&join, (&f0, &full, 2), (&h1, &half, 1), 4)
     });
     cases.finish();

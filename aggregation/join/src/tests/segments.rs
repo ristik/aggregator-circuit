@@ -48,31 +48,41 @@ fn two_segments_under_one_release() {
         chain(vec![s(0), s(1), s(2)], &[&object0, &object1, &idle])
     });
     let none = unchanged(&net.states(&[0; 4]));
-    for (name, steps, objects) in [
-        ("the objects exchanged", 2, vec![&object1, &object0]),
+    const ROLE: &str = "the role does not fit the number of changed shards";
+    for (name, why, steps, objects) in [
+        (
+            "the objects exchanged",
+            REJECTED,
+            2,
+            vec![&object1, &object0],
+        ),
         (
             "the object of segment 0 as segment 1",
+            ROLE,
             2,
             vec![&object0, &object0],
         ),
         (
             "the object of segment 1 from the genesis",
+            REJECTED,
             1,
             vec![&object1],
         ),
         (
             "segment 0 without a change, then the object of segment 1",
+            REJECTED,
             2,
             vec![&none, &object1],
         ),
         (
             "the object of segment 1 as segment 2",
+            ROLE,
             3,
             vec![&object0, &object1, &object1],
         ),
     ] {
         let objects = objects.into_iter().map(|o| &o[..]).collect::<Vec<_>>();
-        cases.refused(name, "", || chain((0..steps).map(s).collect(), &objects));
+        cases.refused(name, why, || chain((0..steps).map(s).collect(), &objects));
     }
     // The same change of the third shard with the contexts of both segments.
     let mut one = ends0.clone();
@@ -88,7 +98,7 @@ fn two_segments_under_one_release() {
     });
     cases.refused(
         "the same change with the context of segment 0",
-        "proof:",
+        REJECTED,
         || chain(vec![s(0), s(1)], &[&object0, &stale]),
     );
     // The history of the second shard in segment 1.
@@ -111,16 +121,18 @@ fn two_segments_under_one_release() {
         assert_eq!(history(vec![s(0), s(1)], &[&object0], id)?, ends1[1]);
         Ok(())
     });
-    cases.refused("  checked in segment 0", "proof:", || {
+    cases.refused("  checked in segment 0", REJECTED, || {
         history(vec![s(0)], &[], id)
     });
-    cases.refused("  without the closing checkpoint", "", || {
-        history(vec![s(0), s(1)], &[], id)
-    });
-    cases.refused("  with another closing checkpoint", "", || {
+    cases.refused(
+        "  without the closing checkpoint",
+        "schedule: one closing checkpoint",
+        || history(vec![s(0), s(1)], &[], id),
+    );
+    cases.refused("  with another closing checkpoint", REJECTED, || {
         history(vec![s(0), s(1)], &[&object1], id)
     });
-    cases.refused("  for another shard", "proof:", || {
+    cases.refused("  for another shard", REJECTED, || {
         history(vec![s(0), s(1)], &[&object0], net.ids()[0])
     });
     cases.finish();
@@ -169,56 +181,94 @@ fn transition_to_another_release() {
     name.specification = *Profile::V2.specification;
     let mut ascii = b(1);
     ascii.specification[0] = 0xc3;
-    for (what, steps, objects) in [
-        ("both under the first release", vec![a(0), a(1)], &both[..]),
-        ("both under the second release", vec![b(0), b(1)], &both),
-        ("the releases exchanged", vec![b(0), a(1)], &both),
+    const CLOSED: &str = "schedule: the segment is not closed";
+    const NUMBERS: &str = "schedule: segments must be numbered";
+    const COUNT: &str = "schedule: one closing checkpoint per closed segment";
+    for (what, why, steps, objects) in [
+        (
+            "both under the first release",
+            REJECTED,
+            vec![a(0), a(1)],
+            &both[..],
+        ),
+        (
+            "both under the second release",
+            REJECTED,
+            vec![b(0), b(1)],
+            &both,
+        ),
+        ("the releases exchanged", REJECTED, vec![b(0), a(1)], &both),
         (
             "the objects exchanged",
+            REJECTED,
             vec![a(0), b(1)],
             &[&object1, &object0],
         ),
         (
             "another closing state pinned for segment 0",
+            CLOSED,
             vec![closing(a(0), closing1), b(1)],
             &both,
         ),
         (
             "another closing state pinned for segment 1",
+            CLOSED,
             vec![a(0), closing(b(1), closing0)],
             &both,
         ),
         (
             "segment 0 without a change, its closing state pinned",
+            CLOSED,
             vec![closing(a(0), closing0), b(1)],
             &[&none, &object1],
         ),
-        ("no segment", vec![], &both),
+        ("no segment", "schedule: no segment", vec![], &both),
         (
             "a schedule that starts at segment 1",
+            NUMBERS,
             vec![a(1), b(2)],
             &both,
         ),
-        ("segments 0 and 2", vec![a(0), b(2)], &both),
-        ("segment 0 twice", vec![a(0), b(0)], &both),
-        ("two objects for one segment", vec![a(0)], &both),
-        ("one object for two segments", vec![a(0), b(1)], &[&object0]),
-        ("a pin no release has", vec![a(0), pin], &both),
-        ("another specification for the pin", vec![a(0), name], &both),
+        ("segments 0 and 2", NUMBERS, vec![a(0), b(2)], &both),
+        ("segment 0 twice", NUMBERS, vec![a(0), b(0)], &both),
+        ("two objects for one segment", COUNT, vec![a(0)], &both),
+        (
+            "one object for two segments",
+            COUNT,
+            vec![a(0), b(1)],
+            &[&object0],
+        ),
+        (
+            "a pin no release has",
+            "schedule: no loaded release",
+            vec![a(0), pin],
+            &both,
+        ),
+        (
+            "another specification for the pin",
+            "schedule: the pinned release has another",
+            vec![a(0), name],
+            &both,
+        ),
         (
             "a specification that is not ASCII",
+            "schedule: a specification ID",
             vec![a(0), ascii],
             &both,
         ),
     ] {
-        cases.refused(what, "", || chain(steps, objects));
+        cases.refused(what, why, || chain(steps, objects));
     }
-    cases.refused("the second manifest under the first pin", "", || {
-        Release::load(&manifest.encode(), &V2_PIN, &SECOND)
-    });
-    cases.refused("the second manifest under the first profile", "", || {
-        Release::load(&manifest.encode(), &manifest.id(), &Profile::V2)
-    });
+    cases.refused(
+        "the second manifest under the first pin",
+        "the manifest is not the pinned one",
+        || Release::load(&manifest.encode(), &V2_PIN, &SECOND),
+    );
+    cases.refused(
+        "the second manifest under the first profile",
+        "manifest of another specification",
+        || Release::load(&manifest.encode(), &manifest.id(), &Profile::V2),
+    );
 
     // Proofs of the first release with the statements of the second, as children.
     let opened = (1..4)
@@ -265,7 +315,7 @@ fn transition_to_another_release() {
             3,
         ),
     ] {
-        cases.refused(name, "witness:", || {
+        cases.refused(name, CONFLICT, || {
             join(&old_join, old_v, key, selector, &new[2])
         });
     }
@@ -280,7 +330,7 @@ fn transition_to_another_release() {
             new_v,
         ),
     ] {
-        cases.refused(name, "witness:", || {
+        cases.refused(name, CONFLICT, || {
             join(&old[0], old_v, key, layout.index(), &new[1])
         });
     }

@@ -39,6 +39,7 @@ pub(crate) const STATEMENT_INPUT: usize = 96;
 /// depth below w and fewer than 2w proofs.
 pub(crate) const WEIGHT_BITS: usize = 29;
 pub const MAX_WEIGHT: u32 = 1 << WEIGHT_BITS;
+const _: () = assert!(2 * (MAX_WEIGHT as u64) < F::ORDER_U32 as u64);
 
 /// Kind of a span of changes of one shard.
 pub(crate) const KIND_CHANGES: u32 = 1;
@@ -283,6 +284,14 @@ fn triples(bytes: &[u8]) -> impl Iterator<Item = F> {
         .map(|&[a, b, c]| F::from_u32(u32::from_be_bytes([0, a, b, c])))
 }
 
+/// Required wherever a specification ID enters: of a profile, a context and a schedule.
+pub(crate) fn check_specification(specification: &[u8; 15]) -> Result<(), String> {
+    if !specification.is_ascii() {
+        return Err("a specification ID is 15 ASCII bytes".into());
+    }
+    Ok(())
+}
+
 /// The hash input of the context of a segment: `[3 | specification ID (5) | genesis digest and
 /// a zero byte (11) | segment | 0 0 0 0 0 0]`.
 pub(crate) fn context_input(
@@ -290,9 +299,7 @@ pub(crate) fn context_input(
     genesis: &[u8; 32],
     segment: u32,
 ) -> Result<Vec<F>, String> {
-    if !specification.is_ascii() {
-        return Err("a specification ID is 15 ASCII bytes".into());
-    }
+    check_specification(specification)?;
     if segment > MAX_SEGMENT {
         return Err("segment number out of range".into());
     }

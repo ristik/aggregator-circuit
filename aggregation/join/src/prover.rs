@@ -3,7 +3,7 @@
 use crate::DIGEST;
 use crate::circuit::{Builder, Outer, Prepared, key_of, outer_config};
 use crate::node::{Host, Input, Join, MergeLeaf, Template, list_digest};
-use crate::profile::{Key, Layout, MAX_SHARDS, Profile, Statement, context};
+use crate::profile::{Key, Layout, MAX_SHARDS, Profile, Statement, check_specification, context};
 use crate::release::{
     HistoryObject, HistoryRole, Manifest, NetworkObject, NetworkRole, Release, describe,
 };
@@ -72,6 +72,7 @@ impl Prover {
         profile: Profile,
         edit: fn(&mut Builder, &mut [ExprId]),
     ) -> Result<Self, String> {
+        check_specification(profile.specification)?;
         let mut wraps = vec![];
         let mut sample = None;
         for layout in 0..Layout::ALL.len() {

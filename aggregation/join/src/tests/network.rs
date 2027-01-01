@@ -59,54 +59,56 @@ fn lists_and_idle_shards() {
         f(&mut states);
         states
     };
+    const ROLE: &str = "the role does not fit the number of changed shards";
+    const NOT_AFTER: &str = "an end state differs from its anchor";
     let three = ends_of(&[0, 1, 2]);
     for (name, why, proof, ends) in [
-        ("no proof, one end state differs", "", None, ends_of(&[2])),
+        ("no proof, one end state differs", ROLE, None, ends_of(&[2])),
         (
             "no proof, an idle shard with another time",
-            "",
+            NOT_AFTER,
             None,
             edit(starts.clone(), &|s| s[3].time += 1),
         ),
         (
             "a proven shard claimed idle",
-            "proof:",
+            REJECTED,
             Some(&n0123),
             three.clone(),
         ),
         (
             "a changed shard that is not in the proof",
-            "proof:",
+            REJECTED,
             Some(&n012),
             ends.clone(),
         ),
         (
             "another changed shard that is not in the proof",
-            "",
+            ROLE,
             Some(&m[0]),
             ends_of(&[0, 2]),
         ),
         (
             "an idle shard with another time",
-            "",
+            NOT_AFTER,
             Some(&n012),
             edit(three.clone(), &|s| s[3].time += 1),
         ),
         (
             "an idle shard with another root",
-            "",
+            NOT_AFTER,
             Some(&n012),
             edit(three, &|s| s[3].root[0] ^= 1),
         ),
         (
             "end states of two shards exchanged",
-            "proof:",
+            REJECTED,
             Some(&n0123),
             edit(ends.clone(), &|s| s.swap(1, 2)),
         ),
         (
             "an end state with another root",
-            "proof:",
+            REJECTED,
             Some(&n0123),
             edit(ends.clone(), &|s| s[2].root[9] ^= 1),
         ),
@@ -129,7 +131,7 @@ fn lists_and_idle_shards() {
         ("a later part whose digest does not continue", &m[0], &m[2]),
         ("a history joined with a list part", &h[0], &m[1]),
     ] {
-        cases.refused(name, "witness:", || join(l, r));
+        cases.refused(name, CONFLICT, || join(l, r));
     }
     let from_one = {
         let first = leaf(1, 1, ZERO);
@@ -159,7 +161,7 @@ fn lists_and_idle_shards() {
             &ends_of(&[1, 2]),
         ),
     ] {
-        cases.refused(name, "proof:", || network(Some(&list), ends));
+        cases.refused(name, REJECTED, || network(Some(&list), ends));
     }
 
     // Objects of another type.
@@ -169,33 +171,37 @@ fn lists_and_idle_shards() {
                 .encode(),
         )
     };
-    for (name, role, changed, proof) in [
+    for (name, why, role, changed, proof) in [
         (
             "a merge leaf under the role of the join",
+            ROLE,
             NetworkRole::Join,
             &[0][..],
             &m[0],
         ),
         (
             "a join under the role of the merge leaf",
+            ROLE,
             NetworkRole::MergeLeaf,
             &[0, 1],
             &n01,
         ),
         (
             "a history as a network of one changed shard",
+            REJECTED,
             NetworkRole::MergeLeaf,
             &[0],
             &h[0],
         ),
         (
             "a history as a network of two changed shards",
+            REJECTED,
             NetworkRole::Join,
             &[0, 1],
             &h[0],
         ),
     ] {
-        cases.refused(name, "", || object(role, &ends_of(changed), proof));
+        cases.refused(name, why, || object(role, &ends_of(changed), proof));
     }
     cases.accepted("a join under its role", || {
         object(NetworkRole::Join, &ends_of(&[0, 1]), &n01)
@@ -208,32 +214,38 @@ fn lists_and_idle_shards() {
         check_history(&RELEASE, &net.genesis, &anchors, id, &object.encode())
     };
     cases.accepted("the history of the first shard", || history(ids[0], &h[0]));
-    cases.refused("a list as the history of a shard", "proof:", || {
+    cases.refused("a list as the history of a shard", REJECTED, || {
         history(ids[0], &n0123)
     });
-    cases.refused("a merge leaf as the history of a shard", "proof:", || {
+    cases.refused("a merge leaf as the history of a shard", REJECTED, || {
         history(ids[0], &m[0])
     });
-    cases.refused("a history for another shard", "proof:", || {
+    cases.refused("a history for another shard", REJECTED, || {
         history(ids[1], &h[0])
     });
     let stranger = Shard::from_bytes(&[0x80]).unwrap();
-    cases.refused("a history for a shard outside the scheme", "", || {
-        history(stranger, &h[0])
-    });
+    cases.refused(
+        "a history for a shard outside the scheme",
+        "no such shard",
+        || history(stranger, &h[0]),
+    );
     let one = Genesis::new(0, 0, [0; 32], &[stranger], 0, 0, [0; 32]).unwrap();
-    cases.refused("four end states for a scheme of one shard", "", || {
-        let object = prover.network_object(Some(&n0123), &ends)?.encode();
-        check_network(&RELEASE, &one, &Anchors::genesis(&one)?, &object)
-    });
+    cases.refused(
+        "four end states for a scheme of one shard",
+        "object: not one end state",
+        || {
+            let object = prover.network_object(Some(&n0123), &ends)?.encode();
+            check_network(&RELEASE, &one, &Anchors::genesis(&one)?, &object)
+        },
+    );
     let pinned = Layout::ALL.len();
     let over = |input: &Input<'_>, proof: &Proof| {
         prover.merge_leaf.prove(input, &proof.statement, 0, ZERO)
     };
-    cases.refused("a merge leaf over a list", "witness:", || {
+    cases.refused("a merge leaf over a list", CONFLICT, || {
         over(&prover.input(&n01, pinned), &n01)
     });
-    cases.refused("a merge leaf over a merge leaf", "witness:", || {
+    cases.refused("a merge leaf over a merge leaf", CONFLICT, || {
         // The merge leaf's key is none of its own permitted keys.
         over(&named(prover.input(&m[0], pinned), pinned), &m[0])
     });

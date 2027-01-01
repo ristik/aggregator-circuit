@@ -50,6 +50,11 @@ fn shift(builder: &mut Builder, statement: &mut [ExprId]) {
     statement[SHARD - 1] = builder.add(statement[SHARD - 1], one);
 }
 
+/// Reasons of a refusal: the prover finds no values for the circuit, or the pinned verifier
+/// has read a well-formed proof and rejects it.
+const CONFLICT: &str = "witness: WitnessConflict";
+const REJECTED: &str = "proof: VerificationRejected";
+
 /// The cases of one test. All are run before the test fails.
 #[derive(Default)]
 struct Cases {
@@ -57,41 +62,66 @@ struct Cases {
 }
 
 impl Cases {
+    /// Run one case and compare its end with `expected`. A panic is neither: it always fails
+    /// the test.
     fn run<T>(
         &mut self,
         name: &str,
+        expected: impl FnOnce(&Result<T, String>) -> bool,
         case: impl FnOnce() -> Result<T, String>,
-    ) -> Result<T, String> {
+    ) {
         let result = catch_unwind(AssertUnwindSafe(case));
-        let result = result.unwrap_or_else(|_| Err("panic".into()));
-        let text = match &result {
-            Ok(_) => "accepted".into(),
-            Err(e) => format!("refused: {}", e.chars().take(150).collect::<String>()),
+        let (right, text) = match &result {
+            Ok(result) => (
+                expected(result),
+                match result {
+                    Ok(_) => "accepted".into(),
+                    Err(e) => format!("refused: {}", e.chars().take(150).collect::<String>()),
+                },
+            ),
+            Err(_) => (false, "panic".into()),
         };
         println!("{name:<80} {text}");
-        result
+        if !right {
+            self.failed.push(format!("{name}: {text}"));
+        }
     }
 
     /// The case must be refused, for a reason that starts with `why`.
     fn refused<T>(&mut self, name: &str, why: &str, case: impl FnOnce() -> Result<T, String>) {
-        match self.run(name, case) {
-            Err(e) if e.starts_with(why) => {}
-            Err(e) => self
-                .failed
-                .push(format!("{name}: refused by something else: {e}")),
-            Ok(_) => self.failed.push(format!("{name}: accepted")),
-        }
+        assert!(!why.is_empty(), "{name}: no reason");
+        self.run(
+            name,
+            |result| matches!(result, Err(e) if e.starts_with(why)),
+            case,
+        );
     }
 
     fn accepted<T>(&mut self, name: &str, case: impl FnOnce() -> Result<T, String>) {
-        if let Err(e) = self.run(name, case) {
-            self.failed.push(format!("{name}: refused: {e}"));
-        }
+        self.run(name, Result::is_ok, case);
     }
 
     fn finish(self) {
-        assert!(self.failed.is_empty(), "{}", self.failed.join("\n"));
+        assert!(
+            self.failed.is_empty(),
+            "not as expected:\n{}",
+            self.failed.join("\n")
+        );
     }
+}
+
+/// The harness itself: a panic, a success and another reason are no refusals.
+#[test]
+fn only_the_named_refusal_counts() {
+    let refuse = |case: fn() -> Result<(), String>| {
+        let mut cases = Cases::default();
+        cases.refused("case", "object:", case);
+        cases.failed.len()
+    };
+    assert_eq!(refuse(|| Err("object: truncated".into())), 0);
+    assert_eq!(refuse(|| Err("proof: object:".into())), 1);
+    assert_eq!(refuse(|| Ok(())), 1);
+    assert_eq!(refuse(|| panic!("object:")), 1);
 }
 
 /// A network with the changes of every shard, in the order of the scheme.

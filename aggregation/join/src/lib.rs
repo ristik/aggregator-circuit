@@ -1,7 +1,7 @@
-//! One proof of constant size for a history of any length: a wrap of the span proof, a join
-//! of two proofs and a merge leaf for the list of changed shards, all accepted under one key;
-//! the release that pins their circuits; the final checks. `docs/join.md` is the
-//! specification.
+//! One proof for a bounded segment of a history, of one shard or of the changed shards of a
+//! network: three wraps of the span proof, a join of two proofs and a merge leaf for the list
+//! of changed shards, each with its own key, all carrying the key of the join; the release
+//! that pins their circuits; the final checks. `docs/join.md` is the specification.
 #![forbid(unsafe_code)]
 
 mod circuit;
