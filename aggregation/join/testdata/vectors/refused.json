@@ -1,0 +1,706 @@
+[
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [
+      [
+        0,
+        "56"
+      ]
+    ],
+    "object": "history-join.history.bin",
+    "reason": "object: another kind or version",
+    "truncate": null,
+    "what": "first letter changed"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [
+      [
+        2,
+        "4e"
+      ]
+    ],
+    "object": "history-join.history.bin",
+    "reason": "object: another kind or version",
+    "truncate": null,
+    "what": "the letters of a network object"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [
+      [
+        3,
+        "03"
+      ]
+    ],
+    "object": "history-join.history.bin",
+    "reason": "object: another kind or version",
+    "truncate": null,
+    "what": "version 3"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [
+      [
+        4,
+        "05"
+      ]
+    ],
+    "object": "history-join.history.bin",
+    "reason": "object: no such role",
+    "truncate": null,
+    "what": "role 5"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [
+      [
+        4,
+        "00"
+      ]
+    ],
+    "object": "history-join.history.bin",
+    "reason": "object: weight out of range",
+    "truncate": null,
+    "what": "role 0 (no change) with the proof kept"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [
+      [
+        4,
+        "01"
+      ]
+    ],
+    "object": "history-join.history.bin",
+    "reason": "the weight does not fit the role",
+    "truncate": null,
+    "what": "role 1 (a wrap) with weight 3"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [
+      [
+        101,
+        "01000000"
+      ]
+    ],
+    "object": "history-join.history.bin",
+    "reason": "the weight does not fit the role",
+    "truncate": null,
+    "what": "weight 1 under the role of the join"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [
+      [
+        101,
+        "00000000"
+      ]
+    ],
+    "object": "history-join.history.bin",
+    "reason": "object: weight out of range",
+    "truncate": null,
+    "what": "weight 0 with a proof"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [
+      [
+        101,
+        "01000020"
+      ]
+    ],
+    "object": "history-join.history.bin",
+    "reason": "object: weight out of range",
+    "truncate": null,
+    "what": "weight 2^29 + 1"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [
+      [
+        105,
+        "99fb0700"
+      ]
+    ],
+    "object": "history-join.history.bin",
+    "reason": "object: proof length does not match the bytes that follow",
+    "truncate": null,
+    "what": "proof length one more than the bytes that follow"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [
+      [
+        5,
+        "0000000000000000"
+      ]
+    ],
+    "object": "history-join.history.bin",
+    "reason": "the end state is not after the start state",
+    "truncate": null,
+    "what": "number of changes 0 in the end state"
+  },
+  {
+    "append": "00",
+    "case": "history-join",
+    "edits": [],
+    "object": "history-join.history.bin",
+    "reason": "object: proof length does not match the bytes that follow",
+    "truncate": null,
+    "what": "one byte appended"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [],
+    "object": "history-join.history.bin",
+    "reason": "object: proof length does not match the bytes that follow",
+    "truncate": 523268,
+    "what": "last byte removed"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [],
+    "object": "history-join.history.bin",
+    "reason": "object: truncated",
+    "truncate": 40,
+    "what": "cut inside the end state"
+  },
+  {
+    "append": "",
+    "case": "history-join",
+    "edits": [],
+    "object": "history-join.history.bin",
+    "reason": "object: truncated",
+    "truncate": 0,
+    "what": "empty"
+  },
+  {
+    "append": "",
+    "case": "history-none",
+    "edits": [
+      [
+        101,
+        "01000000"
+      ]
+    ],
+    "object": "history-none.history.bin",
+    "reason": "object: weight out of range",
+    "truncate": null,
+    "what": "no proof, weight 1"
+  },
+  {
+    "append": "",
+    "case": "history-none",
+    "edits": [
+      [
+        5,
+        "0000000000000001"
+      ]
+    ],
+    "object": "history-none.history.bin",
+    "reason": "no proof, but the end state is not the start state",
+    "truncate": null,
+    "what": "no proof, but the end state has one change"
+  },
+  {
+    "append": "",
+    "case": "history-none",
+    "edits": [
+      [
+        4,
+        "04"
+      ]
+    ],
+    "object": "history-none.history.bin",
+    "reason": "object: weight out of range",
+    "truncate": null,
+    "what": "role 4 (join) without a proof"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        2,
+        "48"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: another kind or version",
+    "truncate": null,
+    "what": "the letters of a history object"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        3,
+        "01"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: another kind or version",
+    "truncate": null,
+    "what": "version 1"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        4,
+        "03"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: no such role",
+    "truncate": null,
+    "what": "role 3"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        4,
+        "00"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: weight out of range",
+    "truncate": null,
+    "what": "role 0 (no change) with the proof kept"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        4,
+        "01"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "the role does not fit the number of changed shards",
+    "truncate": null,
+    "what": "role 1 (merge leaf) with three changed shards"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        5,
+        "05000000"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: not one end state per shard of the scheme",
+    "truncate": null,
+    "what": "slot count 5"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        5,
+        "ffffffff"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: not one end state per shard of the scheme",
+    "truncate": null,
+    "what": "slot count 2^32 - 1"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        393,
+        "00000000"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: weight out of range",
+    "truncate": null,
+    "what": "weight 0 with a proof"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        393,
+        "05000000"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "the weight is below two per changed shard",
+    "truncate": null,
+    "what": "weight 5: below two per changed shard"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        393,
+        "01000020"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: weight out of range",
+    "truncate": null,
+    "what": "weight 2^29 + 1"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        397,
+        "b7f00700"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: proof length does not match the bytes that follow",
+    "truncate": null,
+    "what": "proof length one less than the bytes that follow"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [
+      [
+        9,
+        "0000000000000000"
+      ]
+    ],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "an end state differs from its anchor without being after it",
+    "truncate": null,
+    "what": "number of changes 0 in the end state of a changed shard"
+  },
+  {
+    "append": "00",
+    "case": "network-join-idle",
+    "edits": [],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: proof length does not match the bytes that follow",
+    "truncate": null,
+    "what": "one byte appended"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: truncated",
+    "truncate": 5,
+    "what": "cut after the header"
+  },
+  {
+    "append": "",
+    "case": "network-join-idle",
+    "edits": [],
+    "object": "network-join-idle.segment0.bin",
+    "reason": "object: truncated",
+    "truncate": 115,
+    "what": "cut inside an end state"
+  },
+  {
+    "append": "",
+    "case": "network-none",
+    "edits": [
+      [
+        9,
+        "0000000000000001"
+      ]
+    ],
+    "object": "network-none.segment0.bin",
+    "reason": "the role does not fit the number of changed shards",
+    "truncate": null,
+    "what": "no proof, but one end state has one change"
+  },
+  {
+    "append": "",
+    "case": "network-none",
+    "edits": [
+      [
+        393,
+        "01000000"
+      ]
+    ],
+    "object": "network-none.segment0.bin",
+    "reason": "object: weight out of range",
+    "truncate": null,
+    "what": "no proof, weight 1"
+  },
+  {
+    "append": "",
+    "case": "network-none",
+    "edits": [
+      [
+        4,
+        "02"
+      ]
+    ],
+    "object": "network-none.segment0.bin",
+    "reason": "object: weight out of range",
+    "truncate": null,
+    "what": "role 2 (join) without a proof"
+  },
+  {
+    "append": "",
+    "case": "chain-history",
+    "edits": [
+      [
+        4,
+        "00"
+      ]
+    ],
+    "object": "chain-history.history.bin",
+    "reason": "object: weight out of range",
+    "truncate": null,
+    "what": "role 0 (no change) with the proof kept"
+  },
+  {
+    "append": "00",
+    "case": "chain-history",
+    "edits": [],
+    "object": "chain-history.history.bin",
+    "reason": "object: proof length does not match the bytes that follow",
+    "truncate": null,
+    "what": "one byte appended"
+  },
+  {
+    "case": "chain-three-segments",
+    "objects": 2,
+    "reason": "schedule: segments must be numbered 0, 1, 2, ... in order",
+    "schedule": [
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-v2.json",
+        "pin": "abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829",
+        "segment": 1,
+        "specification": "unicity-join-v2"
+      },
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-t2.json",
+        "pin": "97d8f6ba4d0b780ef2f661ce248e20b5451404309d694eccb2756ee39adab14b",
+        "segment": 2,
+        "specification": "unicity-join-t2"
+      }
+    ],
+    "what": "a schedule that starts at segment 1"
+  },
+  {
+    "case": "chain-three-segments",
+    "objects": 2,
+    "reason": "schedule: segments must be numbered 0, 1, 2, ... in order",
+    "schedule": [
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-v2.json",
+        "pin": "abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829",
+        "segment": 0,
+        "specification": "unicity-join-v2"
+      },
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-t2.json",
+        "pin": "97d8f6ba4d0b780ef2f661ce248e20b5451404309d694eccb2756ee39adab14b",
+        "segment": 2,
+        "specification": "unicity-join-t2"
+      }
+    ],
+    "what": "a gap: segments 0 and 2"
+  },
+  {
+    "case": "chain-three-segments",
+    "objects": 2,
+    "reason": "schedule: segments must be numbered 0, 1, 2, ... in order",
+    "schedule": [
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-v2.json",
+        "pin": "abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829",
+        "segment": 0,
+        "specification": "unicity-join-v2"
+      },
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-t2.json",
+        "pin": "97d8f6ba4d0b780ef2f661ce248e20b5451404309d694eccb2756ee39adab14b",
+        "segment": 0,
+        "specification": "unicity-join-t2"
+      }
+    ],
+    "what": "segment number 0 twice"
+  },
+  {
+    "case": "chain-three-segments",
+    "objects": 3,
+    "reason": "schedule: one closing checkpoint per closed segment is needed",
+    "schedule": [
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-v2.json",
+        "pin": "abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829",
+        "segment": 0,
+        "specification": "unicity-join-v2"
+      },
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-t2.json",
+        "pin": "97d8f6ba4d0b780ef2f661ce248e20b5451404309d694eccb2756ee39adab14b",
+        "segment": 1,
+        "specification": "unicity-join-t2"
+      }
+    ],
+    "what": "two segments in the schedule, three objects"
+  },
+  {
+    "case": "chain-three-segments",
+    "objects": 2,
+    "reason": "schedule: one closing checkpoint per closed segment is needed",
+    "schedule": [
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-v2.json",
+        "pin": "abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829",
+        "segment": 0,
+        "specification": "unicity-join-v2"
+      },
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-t2.json",
+        "pin": "97d8f6ba4d0b780ef2f661ce248e20b5451404309d694eccb2756ee39adab14b",
+        "segment": 1,
+        "specification": "unicity-join-t2"
+      },
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-t2.json",
+        "pin": "97d8f6ba4d0b780ef2f661ce248e20b5451404309d694eccb2756ee39adab14b",
+        "segment": 2,
+        "specification": "unicity-join-t2"
+      }
+    ],
+    "what": "three segments in the schedule, two objects"
+  },
+  {
+    "case": "chain-three-segments",
+    "objects": 0,
+    "reason": "schedule: no segment",
+    "schedule": [],
+    "what": "no segment"
+  },
+  {
+    "case": "chain-three-segments",
+    "objects": 2,
+    "reason": "schedule: no loaded release has the pin of a segment",
+    "schedule": [
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-v2.json",
+        "pin": "abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829",
+        "segment": 0,
+        "specification": "unicity-join-v2"
+      },
+      {
+        "closing": null,
+        "manifest": null,
+        "pin": "96d8f6ba4d0b780ef2f661ce248e20b5451404309d694eccb2756ee39adab14b",
+        "segment": 1,
+        "specification": "unicity-join-t2"
+      }
+    ],
+    "what": "a pin that no release has"
+  },
+  {
+    "case": "chain-three-segments",
+    "objects": 2,
+    "reason": "schedule: the pinned release has another specification",
+    "schedule": [
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-v2.json",
+        "pin": "abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829",
+        "segment": 0,
+        "specification": "unicity-join-v2"
+      },
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-t2.json",
+        "pin": "97d8f6ba4d0b780ef2f661ce248e20b5451404309d694eccb2756ee39adab14b",
+        "segment": 1,
+        "specification": "unicity-join-v2"
+      }
+    ],
+    "what": "a step that names another specification for its pin"
+  },
+  {
+    "case": "chain-three-segments",
+    "objects": 2,
+    "reason": "schedule: the segment is not closed with the pinned network state",
+    "schedule": [
+      {
+        "closing": "000000000000000449b8c4671576fc1afcd20c4fe07d0ca5f7442a8d19fa0bf8a5e96558dd5b3493",
+        "manifest": "manifest-unicity-join-v2.json",
+        "pin": "abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829",
+        "segment": 0,
+        "specification": "unicity-join-v2"
+      },
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-t2.json",
+        "pin": "97d8f6ba4d0b780ef2f661ce248e20b5451404309d694eccb2756ee39adab14b",
+        "segment": 1,
+        "specification": "unicity-join-t2"
+      }
+    ],
+    "what": "another closing state pinned for segment 0"
+  },
+  {
+    "case": "chain-three-segments",
+    "objects": 2,
+    "reason": "schedule: the segment is not closed with the pinned network state",
+    "schedule": [
+      {
+        "closing": null,
+        "manifest": "manifest-unicity-join-v2.json",
+        "pin": "abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829",
+        "segment": 0,
+        "specification": "unicity-join-v2"
+      },
+      {
+        "closing": "00000000000000044caeb80136af9157dbddf08440861a1878afb25853b66436aa7ea73de49bf57b",
+        "manifest": "manifest-unicity-join-t2.json",
+        "pin": "97d8f6ba4d0b780ef2f661ce248e20b5451404309d694eccb2756ee39adab14b",
+        "segment": 1,
+        "specification": "unicity-join-t2"
+      }
+    ],
+    "what": "another closing state pinned for the last segment"
+  }
+]

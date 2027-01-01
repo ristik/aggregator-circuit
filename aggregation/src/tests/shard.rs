@@ -1,6 +1,5 @@
 //! A plain shard for the tests. It keeps all leaves, writes the proof of every
 //! change by recursion and leaves the judgement to the checker.
-use crate::trace::Input;
 use history::{Chain, Digest, Entry, Genesis, Shard, State, advance};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -130,11 +129,6 @@ pub fn replay<'a>(
         })
     };
     changes.into_iter().map(step).collect()
-}
-
-pub fn input(steps: &[Step]) -> Input {
-    let changes: Vec<_> = steps.iter().map(|s| (s.entry, &s.proof[..])).collect();
-    Input::new(steps[0].start, &steps[0].peaks, &changes).unwrap()
 }
 
 impl Builder {

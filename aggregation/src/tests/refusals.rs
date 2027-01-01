@@ -30,8 +30,7 @@ fn entries() {
     // Another transaction with its own valid tree.
     let mut other = Builder::new(shard(ROOT));
     let key = one.changes[0].env.batch[0].0;
-    let other =
-        super::shard::input(&[other.insert(&[(key, [9; 32])], 1, one.changes[0].entry.time)]);
+    let other = super::input(&[other.insert(&[(key, [9; 32])], 1, one.changes[0].entry.time)]);
     let mut input = one.clone();
     input.changes[0].env = other.changes[0].env.clone();
     input.changes[0].statement = other.changes[0].statement;

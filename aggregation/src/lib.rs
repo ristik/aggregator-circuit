@@ -1,6 +1,7 @@
 //! One proof for consecutive changes of one shard. The README gives the statement.
 #![forbid(unsafe_code)]
 
+pub mod adapter;
 mod air;
 mod columns;
 mod hash_air;
@@ -9,6 +10,10 @@ mod trace;
 mod tree_air;
 mod wire;
 
+/// A synthetic shard, for the tests here and in `join`.
+#[cfg(any(test, feature = "fixtures"))]
+#[path = "tests/shard.rs"]
+pub mod shard;
 #[cfg(test)]
 mod tests;
 

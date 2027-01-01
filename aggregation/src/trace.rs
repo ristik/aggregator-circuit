@@ -109,10 +109,14 @@ impl Input {
     }
 
     pub fn fill(&self) -> Result<(State, Filled), Error> {
+        self.fill_in(&SHAPES)
+    }
+
+    pub fn fill_in(&self, shapes: &[Shape]) -> Result<(State, Filled), Error> {
         let mut witness = Witness::default();
         let end = witness.history(self);
         witness.trees(self)?;
-        Ok((end, witness.assemble(self.start, end)?))
+        Ok((end, witness.assemble_in(shapes, self.start, end)?))
     }
 }
 
@@ -155,7 +159,7 @@ pub(crate) fn operations(mut proof: &[u8], budget: usize) -> Result<usize, Error
     Ok(count)
 }
 
-fn sha(message: &[u8]) -> Digest {
+pub(crate) fn sha(message: &[u8]) -> Digest {
     Sha256::digest(message).into()
 }
 
@@ -467,14 +471,19 @@ impl Witness {
         Ok(())
     }
 
-    /// Choose the first layout that fits, number the messages and pad.
+    #[cfg(test)]
     pub fn assemble(self, start: State, end: State) -> Result<Filled, Error> {
+        self.assemble_in(&SHAPES, start, end)
+    }
+
+    /// Choose the first of `shapes` that fits, number the messages and pad.
+    pub fn assemble_in(self, shapes: &[Shape], start: State, end: State) -> Result<Filled, Error> {
         let public = public_values(start, end)?.to_vec();
         let used = self.rows.len().max(self.tree.len());
-        let (shape, instances, mids) = SHAPES
-            .into_iter()
+        let (shape, instances, mids) = shapes
+            .iter()
             .filter(|shape| used <= 1 << shape.0)
-            .find_map(|shape| {
+            .find_map(|&shape| {
                 let (instances, mids) = hash_air::pack(&self.families, 1 << shape.0, shape.1)?;
                 Some((shape, instances, mids))
             })
