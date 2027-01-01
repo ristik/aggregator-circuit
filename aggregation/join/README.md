@@ -42,7 +42,7 @@ A history object has about 0.52 MB. A rebuild of the release takes 5.5 seconds w
 
 ## Tests
 
-The tests need up to 10 GB, so run one at a time. With eight threads they take about four minutes after the build, which takes several minutes itself:
+The tests need up to 10 GB, so run one at a time. With eight threads they take about three minutes after the build, which takes several minutes itself:
 
 ```
 cargo test -p join -- --test-threads=1
