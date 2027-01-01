@@ -1,0 +1,17 @@
+{
+  "name": "token-audit",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.2" },
+  "scripts": {
+    "check": "tsc",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@unicitylabs/state-transition-sdk": "4.0.0-rc.4152485"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "6.0.3"
+  }
+}
