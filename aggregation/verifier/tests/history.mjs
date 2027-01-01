@@ -1,6 +1,6 @@
 // Makes the files of a test: a history with certificates, its checkpoint and paths.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { encode } from "./cbor.mjs";
 
@@ -15,24 +15,30 @@ export const files = (directory) => ({
   object: join(directory, "network.bin"),
 });
 
-/** Write the files of a history and prove its checkpoint. */
-export function prove(name, genesis, blocks) {
+/** All exports of a history: `rounds.jsonl`, and one more file for each further shard. */
+const exported = (directory) =>
+  readdirSync(directory).filter((name) => /^rounds.*\.jsonl$/.test(name)).map((name) => join(directory, name));
+
+/** Write the files of a history and prove its checkpoint. `shards` has the blocks of each shard. */
+export function prove(name, genesis, ...shards) {
   const directory = join(root, "aggregation/target/tmp", name);
   rmSync(directory, { recursive: true, force: true });
   mkdirSync(directory, { recursive: true });
-  const { genesis: file, rounds, object } = files(directory);
+  const { genesis: file, object } = files(directory);
   writeFileSync(file, JSON.stringify(genesis));
-  writeFileSync(rounds, blocks.map((b, position) => JSON.stringify({ position, ...b }) + "\n").join(""));
-  execFileSync(PROGRAM, ["prove", "--genesis", file, "--work", join(directory, "work"), rounds, object]);
+  shards.forEach((blocks, i) => {
+    const lines = blocks.map((b, position) => JSON.stringify({ position, ...b }) + "\n");
+    writeFileSync(join(directory, i === 0 ? "rounds.jsonl" : `rounds-${i}.jsonl`), lines.join(""));
+  });
+  execFileSync(PROGRAM, ["prove", "--genesis", file, "--work", join(directory, "work"), ...exported(directory), object]);
   return directory;
 }
 
 /** The path file for a round, made from the export as a provider does it. */
-export function path(directory, round) {
-  const { genesis, rounds } = files(directory);
+export function path(directory, round, shard = JSON.parse(readFileSync(files(directory).genesis)).shards[0]) {
   const output = join(directory, `path-${round}.json`);
-  const { shards } = JSON.parse(readFileSync(genesis));
-  if (!existsSync(output)) execFileSync(HISTORY, ["path", genesis, shards[0], String(round), output, rounds]);
+  const inputs = [files(directory).genesis, shard, String(round), output, ...exported(directory)];
+  if (!existsSync(output)) execFileSync(HISTORY, ["path", ...inputs]);
   return readFileSync(output);
 }
 

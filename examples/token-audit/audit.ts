@@ -45,18 +45,22 @@ export function verificationContext(trustBase: TrustBaseHistory): VerificationCo
 }
 
 /** The certificates of the mint, of every transfer, and of the tokens this one was split from. */
-async function certificates(token: Token, name = "token"): Promise<[string, UnicityCertificate][]> {
-  const { justification, inclusionProof } = token.genesis;
+async function certificates(token: Token): Promise<[string, UnicityCertificate][]> {
+  const chain = [token];
   // The SDK has verified the token, so a justification is that of a split.
-  const source = justification && (await SplitMintJustification.fromCBOR(justification)).token;
-  return [
-    ...(source ? await certificates(source, `source of ${name}`) : []),
-    [`${name}: mint`, inclusionProof.unicityCertificate],
-    ...token.transactions.map(({ inclusionProof }, i): [string, UnicityCertificate] => [
-      `${name}: transfer ${i + 1}`,
-      inclusionProof.unicityCertificate,
-    ]),
-  ];
+  for (let split = token.genesis.justification; split; split = chain.at(-1)!.genesis.justification) {
+    chain.push((await SplitMintJustification.fromCBOR(split)).token);
+  }
+  const list: [string, UnicityCertificate][] = [];
+  for (let depth = chain.length - 1; depth >= 0; depth--) {
+    const name = "source of ".repeat(depth) + "token";
+    const { genesis, transactions } = chain[depth];
+    list.push([`${name}: mint`, genesis.inclusionProof.unicityCertificate]);
+    transactions.forEach(({ inclusionProof }, i) => {
+      list.push([`${name}: transfer ${i + 1}`, inclusionProof.unicityCertificate]);
+    });
+  }
+  return list;
 }
 
 function readPath(directory: string, name: string): Uint8Array | null {
@@ -79,7 +83,11 @@ async function audit(files: string[]): Promise<number> {
 
   // The genesis of the checkpoint names the first trust base. The SDK starts from the same one.
   const genesis: Genesis = JSON.parse(genesisFile.toString());
+  const shards = genesis.shards.map((shard) => shard.toLowerCase());
   const bundle = await TrustBaseBundle.decode(trustBaseFile, { maxBytes: 1 << 26, maxEntries: 1 << 16 });
+  if (bundle.networkId.id !== genesis.network) {
+    throw new Error(`the trust base is for network ${bundle.networkId.id}, the checkpoint for ${genesis.network}`);
+  }
   const trustBase = await TrustBaseHistory.fromBundle(bundle, Buffer.from(genesis.trust_base, "hex"));
   const token = await Token.fromCBOR(tokenFile);
   const verified = await token.verify(verificationContext(trustBase));
@@ -93,7 +101,7 @@ async function audit(files: string[]): Promise<number> {
       if (
         certificate.unicitySeal.networkId.id !== genesis.network ||
         certificate.unicityTreeCertificate.partitionIdentifier !== BigInt(genesis.partition) ||
-        !genesis.shards.includes(shard)
+        !shards.includes(shard)
       ) {
         return ["outside", "another network, partition or shard than the checkpoint"];
       }

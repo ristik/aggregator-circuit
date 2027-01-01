@@ -35,6 +35,17 @@ function sha256(...items: Uint8Array[]): Promise<Uint8Array> {
 type Leaf = { data: CertificationData; time: bigint };
 type Round = { time: bigint; certificate: UnicityCertificate; tree: SparseMerkleTreeRootNode | null };
 
+/** A trust base of one entry, with this key as the only member. */
+export async function trustBaseOf(key: SigningService, network = NetworkId.LOCAL): Promise<TrustBaseHistory> {
+  const member = ["root", key.publicKey, 1];
+  const entry = RootTrustBaseV2.decode(
+    encode({ tag: 39000, value: [2, network.id, 1, 1, [member], 1, null, null, Buffer.alloc(32), null] }),
+  );
+  const trustBase = TrustBaseHistory.create(await entry.entryId());
+  await trustBase.append(entry);
+  return trustBase;
+}
+
 export class Network {
   readonly genesis: object;
   readonly trustBase: TrustBaseHistory;
@@ -58,13 +69,7 @@ export class Network {
 
   static async create(): Promise<Network> {
     const key = SigningService.generate();
-    const member = ["root", key.publicKey, 1];
-    const entry = RootTrustBaseV2.decode(
-      encode({ tag: 39000, value: [2, NetworkId.LOCAL.id, 1, 1, [member], 1, null, null, Buffer.alloc(32), null] }),
-    );
-    const trustBase = TrustBaseHistory.create(await entry.entryId());
-    await trustBase.append(entry);
-    return new Network(key, trustBase);
+    return new Network(key, await trustBaseOf(key));
   }
 
   /** Another network with the same key and the same past, which may go on differently. */

@@ -17,9 +17,9 @@ node audit.ts TOKEN TRUST_BASE GENESIS OBJECT WASM PATHS_DIRECTORY
 
 - `TOKEN`: the token as the SDK writes it, `token.toCBOR()`.
 - `TRUST_BASE`: the trust-base history as an SDK bundle, `toBundle()`.
-- `GENESIS`: the [genesis file](../../crates/history/README.md#genesis-file) of the checkpoint. Obtain it independently. Its `trust_base` is also the pin of the trust-base history, so the SDK and the checkpoint start from the same genesis.
+- `GENESIS`: the [genesis file](../../crates/history/README.md#genesis-file) of the checkpoint. Obtain it independently. Its `trust_base` is also the pin of the trust-base history, so the SDK and the checkpoint start from the same genesis. A trust base of another network is refused.
 - `OBJECT`: the checkpoint.
-- `PATHS_DIRECTORY`: one path file per certificate, named `<shard>-<round>.json` with the shard ID in hex. Somebody with the export makes them, for example `history path networks/regen13.json 80 430 paths/80-430.json rounds.jsonl`. The program prints shard and round of every certificate, also of those without a path.
+- `PATHS_DIRECTORY`: one path file per certificate, named `<shard>-<round>.json` with the shard ID in lower-case hex. Somebody with the export makes them, for example `history path networks/regen13.json 80 430 paths/80-430.json rounds.jsonl`. The program prints shard and round of every certificate, also of those without a path.
 
 Each certificate gets one line. The certificates are those of the mint and of every transfer and, if the token comes from a split, those of the token it was split from.
 
@@ -29,7 +29,7 @@ Each certificate gets one line. The certificates are those of the mint and of ev
 | `unchanged interval` | It left the root unchanged, and the history has that root there. |
 | `pending` | Its round is after the last change in the checkpoint. Only a later checkpoint can cover it. |
 | `conflict` | The path is valid, and the history says something else about this round. |
-| `invalid path` | The path file is damaged or not about this round, with the verifier's reason. Nothing is known about the certificate. Get another path. |
+| `invalid path` | The path file is damaged, of another shard, or does not show this round although the checkpoint covers it, with the verifier's reason. Nothing is known about the certificate. Get another path. |
 | `missing path` | There is no path file. Nothing was checked. |
 | `outside` | The certificate names another network, partition or shard than the checkpoint. |
 
@@ -50,4 +50,4 @@ The SDK does not keep the bytes of a certificate it has read, and has no functio
 
 ## Test
 
-`npm run check` checks the types. `npm test` needs the two release programs and the WebAssembly file, as in the [verifier's tests](../../aggregation/verifier/README.md#tests). It makes a network with a root key of its own, mints, moves and splits tokens with the SDK, proves the checkpoint and runs the program: a token that is covered, a transfer after the checkpoint, a second transfer of the same token state signed by the same root, a certificate of another shard, a missing path, a wrong path, a changed token and a wrong object. It uses no public network.
+`npm run check` checks the types. `npm test` needs the two release programs and the WebAssembly file, as in the [verifier's tests](../../aggregation/verifier/README.md#tests). It makes a network with a root key of its own, mints, moves and splits tokens with the SDK, proves the checkpoint and runs the program: tokens that are covered after one split and after two, a transfer after the checkpoint, a second transfer of the same token state signed by the same root, a certificate of another shard, a genesis file with two shards and an ID in capitals, a missing path, a wrong path, a changed token, a wrong object, and trust bases of another network and with another first entry. It uses no public network.
