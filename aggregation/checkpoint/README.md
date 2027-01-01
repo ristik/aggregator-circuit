@@ -13,13 +13,16 @@ cargo build --locked --release --manifest-path aggregation/Cargo.toml -p checkpo
 checkpoint=aggregation/target/release/checkpoint
 "$checkpoint" prove --genesis networks/regen13.json --work work rounds.jsonl network.bin
 "$checkpoint" check --genesis networks/regen13.json network.bin
+"$checkpoint" certificate --genesis networks/regen13.json network.bin certificate.cbor path.json
 ```
 
 `prove` takes the [genesis file](../../crates/history/README.md#genesis-file), a working directory and one complete [export](../../crates/history/README.md#database-export) for each shard, in any order, also for idle shards. The last argument is the object to write. It must not lie in the working directory, whatever its name; the program refuses that before it proves anything. For a later checkpoint run the same command with the longer exports and the same working directory. Exports always start at the first round: the tree proofs of new changes need the earlier leaves. Replaying is fast, and only changes after the kept ones are proven. `--synthetic` takes one file of the checker's generator instead, as in the [history checker](../../crates/history/README.md#synthetic-workloads).
 
 `check` needs the genesis file and the object. The release is part of the program: the manifest `unicity-join-v2` with the pin `abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829`. Obtain the genesis file independently, or compare the printed genesis digest with one you trust.
 
-Both commands print the end state of every shard, the genesis digest and the network state, in the same lines as the history checker (`state=`, `genesis=`, `network=`). A refusal goes to standard error with exit code 1.
+`certificate` checks the object in the same way and then one raw certificate with its path. The [verifier](../verifier/README.md) has the outcomes and the same two checks as WebAssembly.
+
+`prove` and `check` print the end state of every shard, the genesis digest and the network state, in the same lines as the history checker (`state=`, `genesis=`, `network=`). A refusal goes to standard error with exit code 1.
 
 ## How it works
 
