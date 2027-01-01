@@ -1,0 +1,70 @@
+# Checkpoint program
+
+Makes one network checkpoint from exported rounds, extends it later with the new rounds, and checks it. It does the job of the [SP1 history program](../../sp1/history/README.md) with the [span proofs](../README.md) and the [join](../join/README.md) of this workspace. It runs on the CPU.
+
+**Experimental. No external audit.** The security calculation for the whole construction is outstanding. What an accepted checkpoint means, and what it does not show, is in [meaning and limits](../../docs/join.md#13-meaning-and-limits).
+
+## Use
+
+From the repository root:
+
+```sh
+cargo build --locked --release --manifest-path aggregation/Cargo.toml -p checkpoint
+checkpoint=aggregation/target/release/checkpoint
+"$checkpoint" prove --genesis networks/regen13.json --work work rounds.jsonl network.bin
+"$checkpoint" check --genesis networks/regen13.json network.bin
+```
+
+`prove` takes the [genesis file](../../crates/history/README.md#genesis-file), a working directory and one complete [export](../../crates/history/README.md#database-export) for each shard, in any order, also for idle shards. The last argument is the object to write. For a later checkpoint run the same command with the longer exports and the same working directory. Exports always start at the first round: the tree proofs of new changes need the earlier leaves. Replaying is fast, and only changes after the kept ones are proven. `--synthetic` takes one file of the checker's generator instead, as in the [history checker](../../crates/history/README.md#synthetic-workloads).
+
+`check` needs the genesis file and the object. The release is part of the program: the manifest `unicity-join-v2` with the pin `abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829`. Obtain the genesis file independently, or compare the printed genesis digest with one you trust.
+
+Both commands print the end state of every shard, the genesis digest and the network state, in the same lines as the history checker (`state=`, `genesis=`, `network=`). A refusal goes to standard error with exit code 1.
+
+## How it works
+
+1. The history checker's replay checks the exports and rebuilds the tree proof of every change.
+2. The changes of a shard after its kept state are cut into spans. Each span takes as many changes as one span proof can hold, so there are few proofs to wrap and join. A single change that fits no layout is refused.
+3. Each span is proven and wrapped, and joined to the right of the shard's history.
+4. Each changed shard gets a merge leaf, joined to the right of the list of changed shards. Idle shards need no proof, and a network without a change gives an object without one.
+5. The object passes the same check as in `check` and must have the end states and the network state of the replay. Only then it is written.
+
+**Order of the joins.** Always from left to right, one new piece at a time. An extension has to do this anyway, because it adds to a proof of everything before. With the same order in the first run, a first run is an extension of nothing, and going on after a stop is an extension too. There is one file for each shard, and it is always a complete history up to some change. A balanced tree would need as many joins, and the pieces of an unfinished one would have to be kept and matched with their places.
+
+The list of changed shards is made again for every new checkpoint, because its entries contain the end states: a merge leaf for each shard that ever changed and a join for each but the first.
+
+## Working directory
+
+| File | Content |
+|---|---|
+| `<shard>.history` | The history of a changed shard so far: end state, weight and proof, as the [history object](../../docs/join.md#7-final-objects) `UJH` |
+| `network.part` | The list of changed shards so far, as the network object `UJN` of a network in which the other shards are still at the genesis |
+
+Every file is written under a temporary name and renamed. After a stop the same command goes on from these files. Lost are at most the spans in work, or one merge leaf with its join. The peaks of a shard's list are not stored, since the replay yields them.
+
+The files are input and not trusted. Each must pass the final check for its object, under this genesis and release. Then the state of a history must be the state of the replay after the same number of changes. Otherwise the program names the file or the shard and stops. It repairs nothing: remove the file to prove that shard again. A valid `network.part` of an earlier checkpoint is replaced. A lock on the directory keeps a second run out.
+
+## Limits
+
+- One segment from the genesis, with at most 2^29 wraps and merge leaves. The program refuses a checkpoint beyond that before it proves anything, and it makes no second segment.
+- All changes and their tree proofs are held in memory.
+- `--jobs N` proves up to `N` spans at the same time, 1 if not given. One span proof already spreads over the cores, and each needs several GB. On the machine below more than one brought little or nothing.
+
+## Measurements
+
+Apple M5 Pro with 18 cores and 24 GB, in use by others, one run each. Wall and CPU time of the whole command, from reading the exports to the written object. Building the circuits takes 3.5 to 4 s of each run.
+
+| Input | Changes | Spans | Wall | CPU | Peak memory |
+|---|---:|---:|---:|---:|---:|
+| Public testnet, 85,625 rounds | 12 | 1 | 5.1 s | 49 s | 5.3 GB |
+| The same, up to change 6 | 6 | 1 | 4.3 s | 49 s | 5.3 GB |
+| Extension to all 12 | 6 | 1 | 5.3 s | 54 s | 5.3 GB |
+| Synthetic, four shards | 4,000 | 12 | 32.8 s | 441 s | 9.3 GB |
+| The same with `--jobs 2` | 4,000 | 12 | 31.6 s | 451 s | 10.0 GB |
+| The same with `--jobs 3` | 4,000 | 12 | 38.8 s | 510 s | 13.8 GB |
+
+An object with one or four shards has about 0.52 MB, and `check` takes about 10 ms. For the testnet history, the single run, the run in two parts, the history checker and a checkpoint made earlier with the SP1 program have the same network state. All changes in the table insert one leaf each. The synthetic file is from `generate idle --shards 4 --rounds 1000 --empty 0 --repeat 0`.
+
+## Tests
+
+`cargo test --release -p checkpoint` runs the program beside the history checker on generated files and needs about 10 GB: four shards of which one is idle, a kill after the first history and another within the list, an extension, a network without changes, and refusals. A refused case must give the expected reason with exit code 1, which a panic does not have.

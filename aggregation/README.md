@@ -1,6 +1,6 @@
 # Span circuit
 
-One proof for a whole run of consecutive changes of one shard. It replaces the plain tree proofs of these changes, and [adjacent proofs join](#public-values) by comparing public values. It is the base layer for aggregation over time and over shards. The [join](join/README.md) wraps it and combines the spans of one segment, at most 2^29 over at most 2^16 shards, into one proof.
+One proof for a whole run of consecutive changes of one shard. It replaces the plain tree proofs of these changes, and [adjacent proofs join](#public-values) by comparing public values. It is the base layer for aggregation over time and over shards. The [join](join/README.md) wraps it and combines the spans of one segment, at most 2^29 over at most 2^16 shards, into one proof. The [checkpoint program](checkpoint/README.md) runs all steps from exported rounds to a network checkpoint.
 
 The [one-round proof](../README.md) is separate. A root node can check it for every round without any history. The span circuit needs the history state, so it is meant for provers of checkpoints. It has its own workspace because it uses a later Plonky3 (0.9.0-rc.2), KoalaBear with its quintic extension, and Poseidon2 for commitments and transcript. The application hashes remain SHA-256, exactly as in the [history checker](../crates/history/README.md).
 
@@ -49,7 +49,7 @@ History opens the list of peaks, takes one pass of 65 rows for each change and c
 |2^14|4|100 changes with one leaf each, or 250 leaves in one change|
 |2^16|4|1,000 leaves in one change|
 
-A longer span can be split between any two changes that fit on their own. One change that does not fit cannot be split here. The upper limits are 1,006 changes, 65,536 tree operations, and four Hash tables of 65,536 rows, into which whole messages are packed.
+A longer span can be split between any two changes that fit on their own. `longest` tells how many changes go into the next span. One change that does not fit cannot be split here. The upper limits are 1,006 changes, 65,536 tree operations, and four Hash tables of 65,536 rows, into which whole messages are packed.
 
 `prove` measures each tree proof against the rows that are left before it decodes it, and returns `Capacity` for too many operations. `verify` returns a panic as an error only if the final binary is built with `panic = "unwind"`. Aborts and exhausted memory are not caught.
 
