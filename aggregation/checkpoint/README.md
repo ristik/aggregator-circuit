@@ -15,6 +15,8 @@ checkpoint=aggregation/target/release/checkpoint
 "$checkpoint" check --genesis networks/regen13.json network.bin
 ```
 
+On x86-64 processors set `RUSTFLAGS="-Ctarget-cpu=native"` for the build. Without it the program uses no AVX2 and proves several times slower, with the same results. A program built this way runs only on processors with the same features. Arm builds need no setting.
+
 `prove` takes the [genesis file](../../crates/history/README.md#genesis-file), a working directory and one complete [export](../../crates/history/README.md#database-export) for each shard, in any order, also for idle shards. The last argument is the object to write. It must not lie in the working directory, whatever its name; the program refuses that before it proves anything. For a later checkpoint run the same command with the longer exports and the same working directory. Exports always start at the first round: the tree proofs of new changes need the earlier leaves. Replaying is fast, and only changes after the kept ones are proven. `--synthetic` takes one file of the checker's generator instead, as in the [history checker](../../crates/history/README.md#synthetic-workloads).
 
 `check` needs the genesis file and the object. The release is part of the program: the manifest `unicity-join-v2` with the pin `abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829`. Obtain the genesis file independently, or compare the printed genesis digest with one you trust.
@@ -69,6 +71,17 @@ Apple M5 Pro with 18 cores and 24 GB, in use by others, one run each. Wall and C
 | The same with `--jobs 2` | 4,000 | 4,000 | 12 | 31.6 s | 451 s | 10.2 GB |
 | The same with `--jobs 3` | 4,000 | 4,000 | 12 | 38.8 s | 510 s | 13.8 GB |
 | Synthetic, four shards, batches of 1, 250 and 1,000 leaves | 10 | 4,753 | 5 | 13.6 s | 178 s | 9.3 GB |
+
+AMD Ryzen 5 3600, six cores with twelve threads and 62 GB, beside a small test network, one run each, built for the processor. Building the circuits takes about 13 s of each run.
+
+| Input | Changes | Spans | Wall | CPU | Peak memory |
+|---|---:|---:|---:|---:|---:|
+| Public testnet, 85,625 rounds | 12 | 1 | 16.5 s | 96 s | 4.4 GB |
+| Synthetic, four shards | 4,000 | 12 | 107 s | 826 s | 5.7 GB |
+| Synthetic, one shard, 250 leaves in each change | 80 | 37 | 284 s | 2,282 s | 5.7 GB |
+| The same with `--jobs 2` | 80 | 37 | 268 s | 2,282 s | 9.3 GB |
+
+The run with 20,000 leaves makes about 70 insertions per second, 75 with two jobs. The synthetic histories start from an empty tree, and a large tree costs more for each insertion. Built without the processor setting, the testnet history took 49 s. The file for the 80 changes is from `generate load --seed 7 --rounds 80 --repeat 0`.
 
 An object with one or four shards has about 0.52 MB, and `check` takes about 10 ms. For the testnet history, the single run, the run in two parts and the history checker give the same network state. The stored file of an earlier checkpoint of the SP1 program contains the same state bytes; its proof was not checked again. The synthetic files are from `generate idle --shards 4 --rounds 1000 --empty 0 --repeat 0` and `generate mixed --shards 4 --rounds 3 --seed 5`.
 
