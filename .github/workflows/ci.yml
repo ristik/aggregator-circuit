@@ -170,6 +170,28 @@ jobs:
       - run: cargo clippy --locked --release -p checkpoint --all-targets -- -D warnings
       # Each test holds the circuits in memory, so they run one at a time.
       - run: cargo test --locked --release -p checkpoint -- --test-threads=1
+  verifier:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: aggregation
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: rustup toolchain install
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo clippy --locked --profile wasm -p checkpoint-verifier --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo rustc --locked --profile wasm -p checkpoint-verifier --crate-type cdylib --target wasm32-unknown-unknown
+      - run: cargo build --locked --release -p history
+        working-directory: .
+      - run: cargo build --locked --release -p checkpoint
+        env:
+          # As in join-build, for the prover. The WebAssembly file has no such setting.
+          RUSTFLAGS: -C target-cpu=x86-64-v3
+      - name: Compare the program and the WebAssembly file
+        run: node --test verifier/tests/compare.test.mjs
   c-interface:
     strategy:
       matrix:

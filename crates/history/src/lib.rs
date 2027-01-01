@@ -217,64 +217,6 @@ pub fn advance(chain: &mut Chain, entry: &Entry, proof: &[u8]) -> Result<(), Err
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Coverage {
-    Changed,
-    Empty,
-    Pending,
-    /// The supplied paths do not establish coverage. They may be missing or
-    /// damaged. Obtain valid paths before treating this as evidence of a conflict.
-    NotOnChain,
-}
-
-/// Authenticate the certificate and checkpoint separately. For a change,
-/// supply its own membership as `preceding`. For an empty round supply the
-/// adjacent changes, omitting the first at genesis. After checking the shard,
-/// every round beyond the tip is pending regardless of the root or supplied paths.
-pub fn check_certificate(
-    state: &State,
-    certificate: &Entry,
-    preceding: Option<(&Entry, &Path)>,
-    next: Option<(&Entry, &Path)>,
-) -> Coverage {
-    use Coverage::*;
-    if certificate.shard != state.shard {
-        return NotOnChain;
-    }
-    if certificate.round > state.round {
-        return Pending;
-    }
-    let valid = |entry: &Entry, path: &Path| {
-        entry.shard == state.shard && path.check(entry, state.count, state.digest)
-    };
-    if certificate.previous != certificate.root {
-        return if preceding.is_some_and(|(entry, path)| entry == certificate && valid(entry, path))
-            && next.is_none()
-        {
-            Changed
-        } else {
-            NotOnChain
-        };
-    }
-    let index = match preceding {
-        Some((entry, path)) => {
-            if !valid(entry, path)
-                || entry.root != certificate.root
-                || entry.round >= certificate.round
-            {
-                return NotOnChain;
-            }
-            path.index + 1
-        }
-        None if certificate.root == [0; 32] && certificate.round > 0 => 0,
-        None => return NotOnChain,
-    };
-    match next {
-        Some((entry, path))
-            if path.index == index && valid(entry, path) && entry.round > certificate.round =>
-        {
-            Empty
-        }
-        _ => NotOnChain,
-    }
-}
+// At the end of the file, so that the lines above keep their numbers in the SP1 program.
+#[cfg(feature = "input")]
+pub mod input;

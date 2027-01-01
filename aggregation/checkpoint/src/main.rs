@@ -1,5 +1,5 @@
-//! Makes a network checkpoint from exported rounds, extends it later and checks it. The README
-//! describes the commands and the working directory.
+//! Makes a network checkpoint from exported rounds, extends it later, checks it and checks
+//! certificates against it. The README describes the commands and the working directory.
 #![forbid(unsafe_code)]
 
 mod prove;
@@ -8,30 +8,20 @@ mod prove;
 #[path = "../../../crates/history/src/replay.rs"]
 mod replay;
 
-use history::Genesis;
-use join::{Anchors, Checkpoint, Release, check_network};
+use checkpoint_verifier::{Checkpoint, Outcome, check_certificate, verify_checkpoint};
 use prove::Options;
 use replay::{Mode, genesis_for, read_start};
 
 const USAGE: &str = "usage: checkpoint prove --genesis FILE --work DIRECTORY [--jobs N] \
-                     [--synthetic] EXPORT... OBJECT\n       checkpoint check --genesis FILE OBJECT";
+                     [--synthetic] EXPORT... OBJECT\n       checkpoint check --genesis FILE OBJECT\n       \
+                     checkpoint certificate --genesis FILE OBJECT CERTIFICATE PATH";
 
-/// The lines in which the history checker prints the same values.
-fn print(genesis: &Genesis, checkpoint: &Checkpoint) {
-    for state in checkpoint.ends() {
-        println!("state={}", hex::encode(state.encode()));
-    }
-    println!("genesis={}", hex::encode(genesis.digest()));
-    println!("network={}", hex::encode(checkpoint.network().encode()));
+fn read(path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("{path}: {e}"))
 }
 
-fn check(genesis: &str, object: &str) -> Result<(), String> {
-    let genesis = genesis_for(&read_start(genesis)?)?;
-    let object = std::fs::read(object).map_err(|e| format!("{object}: {e}"))?;
-    let anchors = Anchors::genesis(&genesis)?;
-    let checkpoint = check_network(&Release::v2()?, &genesis, &anchors, &object)?;
-    print(&genesis, &checkpoint);
-    Ok(())
+fn check(genesis: &str, object: &str) -> Result<Checkpoint, String> {
+    verify_checkpoint(&genesis_for(&read_start(genesis)?)?, &read(object)?)
 }
 
 fn run() -> Result<(), String> {
@@ -52,21 +42,31 @@ fn run() -> Result<(), String> {
         }
     }
     let genesis = genesis.ok_or(USAGE)?;
-    let object = files.pop().ok_or(USAGE)?;
-    match (command.as_str(), work) {
-        ("prove", Some(work)) if !files.is_empty() => {
+    let verifies = work.is_none() && jobs.is_none() && mode == Mode::Certificates;
+    match (command.as_str(), work, files.as_slice()) {
+        ("prove", Some(work), [exports @ .., object]) if !exports.is_empty() => {
             let jobs = jobs.as_deref().unwrap_or("1").parse();
             prove::run(&Options {
                 start: read_start(&genesis)?,
                 mode,
-                exports: files,
+                exports: exports.to_vec(),
                 work: work.into(),
                 jobs: jobs.map_err(|_| "--jobs takes a number from 1")?,
                 object: object.into(),
             })
         }
-        ("check", None) if files.is_empty() && jobs.is_none() && mode == Mode::Certificates => {
-            check(&genesis, &object)
+        ("check", None, [object]) if verifies => {
+            print!("{}", check(&genesis, object)?);
+            Ok(())
+        }
+        ("certificate", None, [object, certificate, path]) if verifies => {
+            let checkpoint = check(&genesis, object)?;
+            let outcome = check_certificate(&checkpoint, &read(certificate)?, &read(path)?)?;
+            println!("{}", outcome.name());
+            if outcome == Outcome::Conflict {
+                std::process::exit(2);
+            }
+            Ok(())
         }
         _ => Err(USAGE.into()),
     }

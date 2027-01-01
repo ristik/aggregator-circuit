@@ -51,7 +51,7 @@ In the following rules H is SHA-256 over concatenated fields. Each numeric tag i
 
 Call `advance` for each change. It requires strictly increasing rounds, nondecreasing change times, a continuous root and a nonempty native envelope within the common profile. Every key must belong to the shard. The profile uses 32-byte transaction hashes and opened values, 1 to 2²⁰ leaves and times from 2¹⁶ through 2³²−1. The total is checked for overflow. `Chain::state` computes the digest on demand. Save the encoded state and `Chain::peaks` in order. `Chain::resume` checks the saved count and digest against those peaks. An empty list requires the exact genesis state.
 
-The network tree commits to `H(3, chain state)` at each open prefix and `H(4, left, right)` at each branch. The network digest is `H(5, shard count, tree root)`. `Network::new` requires exactly the genesis shards, each once, including idle shards. A network path uses bottom-up siblings and the shard bits. `NetworkPath::check_certificate` checks both layers.
+The network tree commits to `H(3, chain state)` at each open prefix and `H(4, left, right)` at each branch. The network digest is `H(5, shard count, tree root)`. `Network::new` requires exactly the genesis shards, each once, including idle shards. A network path uses bottom-up siblings and the shard bits. `input::Proof::verify` checks both layers of a path file.
 
 ## What a verifier must compare
 
@@ -59,11 +59,11 @@ See [Check a certificate](../../sp1/history/README.md#check-a-certificate) for t
 
 Authenticate the certificate, trust base, configuration, token proof and key route separately. Pin the program identity, genesis digest and one verified checkpoint for the session. Compare the complete shard set with genesis. Verify extension from the saved endpoint before accepting a newer checkpoint. An older checkpoint can be valid but stale. Compare the certificate's input record, including the shard and all four entry fields, with the appropriate chain and its path to the network state. The seal's round and time are separate.
 
-Check the shard first. Every certificate for that shard with an input-record round above the chain's last change round is `Pending`, regardless of its root or the paths supplied. For an idle shard this applies to every round above zero.
+Check the shard first. Every certificate for that shard with an input-record round above the chain's last change round is `Pending`, whatever 32-byte root it has and whatever a valid path shows. For an idle shard this applies to every round above zero. Only the initial record and its repeats may have a null or empty root, so a certificate with one is refused as malformed after the first change, also beyond the last one.
 
-`Changed` requires exact indexed membership. `Empty` requires the same root and a strictly earlier change, followed by the consecutive change at a strictly later round. Before the first change use the genesis root and index zero. A repeated input record adds no entry, even under a newer seal.
+Otherwise the path must show the round: one entry with this round, or two entries with consecutive indices around it, or for a round before the first change the entry with index zero. `Matched` requires that the certificate equals the entry of its round. `Unchanged` requires that its two roots are the root of the earlier entry, or the genesis root before the first change. A repeated input record adds no entry, even under a newer seal.
 
-`NotOnChain` means the supplied paths failed to establish coverage. A missing or damaged path gives the same result as a contradiction. Obtain valid paths before treating the result as evidence of a conflict.
+`Conflict` means that a valid path shows something else about the round. A damaged path is refused before the comparison with a reason that begins with `invalid path: `, and so is one that does not show the round, unless the round is after the last change. [What a conflict shows](../../aggregation/verifier/README.md#what-an-outcome-means) depends on the signatures of the certificate, which the caller checks.
 
 The checkpoint says nothing about certification, omitted certificates, the order between shards or whether their tips coexisted. It authenticates neither consensus time nor each user request. A mismatch alone establishes no validator misconduct.
 

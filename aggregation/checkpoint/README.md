@@ -13,6 +13,7 @@ cargo build --locked --release --manifest-path aggregation/Cargo.toml -p checkpo
 checkpoint=aggregation/target/release/checkpoint
 "$checkpoint" prove --genesis networks/regen13.json --work work rounds.jsonl network.bin
 "$checkpoint" check --genesis networks/regen13.json network.bin
+"$checkpoint" certificate --genesis networks/regen13.json network.bin certificate.cbor path.json
 ```
 
 On x86-64 processors set `RUSTFLAGS="-Ctarget-cpu=native"` for the build. Without it the program uses no AVX2 and proves several times slower, with the same results. A program built this way runs only on processors with the same features. Arm builds need no setting.
@@ -21,7 +22,9 @@ On x86-64 processors set `RUSTFLAGS="-Ctarget-cpu=native"` for the build. Withou
 
 `check` needs the genesis file and the object. The release is part of the program: the manifest `unicity-join-v2` with the pin `abc49706158e9ddacbc6b1d7f461c4053d6a21168f653a855ffff57f7cb89829`. Obtain the genesis file independently, or compare the printed genesis digest with one you trust.
 
-Both commands print the end state of every shard, the genesis digest and the network state, in the same lines as the history checker (`state=`, `genesis=`, `network=`). A refusal goes to standard error with exit code 1.
+`certificate` checks the object in the same way and then one raw certificate with its path. The [verifier](../verifier/README.md) has the outcomes, the exit codes and the same two checks as WebAssembly.
+
+`prove` and `check` print the end state of every shard, the genesis digest and the network state, in the same lines as the history checker (`state=`, `genesis=`, `network=`). A refusal goes to standard error with exit code 1. `certificate` ends with exit code 2 if the certificate conflicts with the checkpoint.
 
 ## How it works
 

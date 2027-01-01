@@ -1,0 +1,11 @@
+[package]
+name = "checkpoint-verifier"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+hex = "0.4"
+history = { path = "../../crates/history", default-features = false, features = ["input"] }
+join = { path = "../join" }
+serde_json = "1"

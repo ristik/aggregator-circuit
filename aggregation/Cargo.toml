@@ -1,5 +1,5 @@
 [workspace]
-members = ["join", "checkpoint"]
+members = ["join", "checkpoint", "verifier"]
 resolver = "3"
 
 [package]
@@ -47,3 +47,9 @@ debug-assertions = false
 # setting in its own workspace.
 [profile.release]
 panic = "unwind"
+
+# The verifier for the browser: a file of moderate size.
+[profile.wasm]
+inherits = "release"
+opt-level = "s"
+strip = true

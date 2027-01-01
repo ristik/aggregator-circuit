@@ -48,6 +48,10 @@ fn fixture(shards: u64) -> (Report, Vec<Block>) {
     (report, records)
 }
 
+fn refused(result: Result<Outcome, String>, reason: &str) {
+    assert_eq!(result.unwrap_err(), reason);
+}
+
 #[test]
 fn every_change_and_interval() {
     for shards in [1, 4] {
@@ -64,9 +68,9 @@ fn every_change_and_interval() {
             assert_eq!(
                 result,
                 match block.index {
-                    25 => Coverage::Pending,
-                    n if n % 2 == 0 => Coverage::Changed,
-                    _ => Coverage::Empty,
+                    25 => Outcome::Pending,
+                    n if n % 2 == 0 => Outcome::Matched,
+                    _ => Outcome::Unchanged,
                 }
             );
         }
@@ -81,39 +85,59 @@ fn rejects_wrong_path_and_changed_certificate() {
     let mut proof = build(&report, g.shards()[0], 2).unwrap();
     let cert = serde_json::to_vec(&records[1]).unwrap();
     let verify = |p: &Proof, c: &[u8]| check(p, c, g.digest(), network, true);
-    assert_eq!(verify(&proof, &cert), Ok(Coverage::Changed));
+    assert_eq!(verify(&proof, &cert), Ok(Outcome::Matched));
     proof.version = 2;
-    assert!(verify(&proof, &cert).is_err());
+    refused(verify(&proof, &cert), "invalid path: unsupported version");
     proof.version = 1;
-    for field in ["root", "index", "time"] {
+    for (field, value, expected) in [
+        (
+            "root",
+            serde_json::json!("01".repeat(32)),
+            Ok(Outcome::Conflict),
+        ),
+        (
+            "previous",
+            serde_json::json!("01".repeat(32)),
+            Ok(Outcome::Conflict),
+        ),
+        (
+            "time",
+            serde_json::json!(1_800_000_003),
+            Ok(Outcome::Conflict),
+        ),
+        (
+            "index",
+            serde_json::json!(4),
+            Err("invalid path: nothing about the round of the certificate".into()),
+        ),
+    ] {
         let mut changed: serde_json::Value = serde_json::from_slice(&cert).unwrap();
-        changed[field] = match field {
-            "root" => serde_json::json!("01".repeat(32)),
-            "time" => serde_json::json!(1_800_000_003),
-            _ => serde_json::json!(4),
-        };
-        assert!(verify(&proof, &serde_json::to_vec(&changed).unwrap()).is_err());
+        changed[field] = value;
+        assert_eq!(
+            verify(&proof, &serde_json::to_vec(&changed).unwrap()),
+            expected
+        );
     }
-    assert!(verify(&proof, &serde_json::to_vec(&records[26]).unwrap()).is_err());
-    assert!(check(&proof, &cert, [0; 32], network, true).is_err());
-    assert!(
-        check(
-            &proof,
-            &cert,
-            g.digest(),
-            NetworkState {
-                digest: [0; 32],
-                ..network
-            },
-            true
-        )
-        .is_err()
+    refused(
+        verify(&proof, &serde_json::to_vec(&records[26]).unwrap()),
+        "invalid path: of another shard",
     );
+    const STATE: &str = "invalid path: the shard state is not in the checkpoint";
+    refused(
+        check(&proof, &cert, [0; 32], network, true),
+        "invalid path: another genesis",
+    );
+    let digest = [0; 32];
+    let other = NetworkState { digest, ..network };
+    refused(check(&proof, &cert, g.digest(), other, true), STATE);
     proof.preceding.as_mut().unwrap().siblings[0] = "00".repeat(32);
-    assert!(verify(&proof, &cert).is_err());
+    refused(
+        verify(&proof, &cert),
+        "invalid path: an entry is not in the history",
+    );
     let mut proof = build(&report, g.shards()[0], 2).unwrap();
     proof.network[0] = "00".repeat(32);
-    assert!(verify(&proof, &cert).is_err());
+    refused(verify(&proof, &cert), STATE);
 }
 
 #[test]
@@ -143,21 +167,25 @@ fn checks_certificate_network_and_partition() {
     let g = replay::genesis_for(&report.start).unwrap();
     let proof = build(&report, g.shards()[0], block["index"].as_u64().unwrap()).unwrap();
     let verify = |cert: &[u8]| check(&proof, cert, g.digest(), report.network.unwrap(), false);
-    assert_eq!(verify(&bytes), Ok(Coverage::Changed));
+    assert_eq!(verify(&bytes), Ok(Outcome::Matched));
     let mut newer = bytes.clone();
     let record = newer
         .windows(3)
         .position(|w| w == [0xd9, 0x98, 0x5a])
         .unwrap();
     newer[record + 5] += 1;
-    assert_eq!(verify(&newer), Ok(Coverage::Pending));
-    for tag in [0x5c, 0x5d] {
+    // After the first change the null of an initial record is malformed.
+    refused(verify(&newer), "invalid certificate root");
+    for (tag, reason) in [
+        (0x5c, "wrong certificate partition"),
+        (0x5d, "wrong certificate network"),
+    ] {
         let mut wrong = bytes.clone();
         let i = wrong
             .windows(3)
             .position(|w| w == [0xd9, 0x98, tag])
             .unwrap();
         wrong[i + 5] = 1;
-        assert!(verify(&wrong).is_err());
+        refused(verify(&wrong), reason);
     }
 }

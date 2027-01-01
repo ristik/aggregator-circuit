@@ -83,7 +83,7 @@ network=$(printf '%s\n' "$verified" | sed -n 's/^network=//p')
 "$history" certificate certificate.cbor path.json "$digest" "$network"
 ```
 
-The version-1 JSON path contains the genesis inputs, encoded shard state, network siblings and list witnesses. A changed round uses one entry. An unchanged round uses the adjacent entries, with the genesis root before the first change. The verifier checks the genesis digest, certificate network and partition, shard membership and the history paths. It prints `matched`, `unchanged interval` or `pending`. A newer IR is pending even if the root is unchanged. An invalid path or unmatched certificate is refused with a nonzero exit status.
+The version-1 JSON path contains the genesis inputs, encoded shard state, network siblings and list witnesses. A changed round uses one entry. An unchanged round uses the adjacent entries, with the genesis root before the first change. The verifier checks the genesis digest, certificate network and partition, shard membership and the history paths. It prints `matched`, `unchanged interval`, `pending` or `conflict`. A newer IR is pending even if the root is unchanged. `conflict` has exit code 2: the path is valid and the history says something else about this round. An invalid path or a certificate that does not belong to the network, partition or shard is refused with exit code 1. See [what an outcome means](../../aggregation/verifier/README.md#what-an-outcome-means).
 
 The history commits only changes. It cannot establish whether an earlier empty record preceded the first change. The wallet must validate the original certificate encoding and signatures. The `--synthetic` option on both history commands is for tests with a marked JSON record instead of raw CBOR.
 

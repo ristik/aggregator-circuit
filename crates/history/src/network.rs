@@ -1,5 +1,5 @@
 use crate::encoding::{network_digest, shard_leaf, shard_node};
-use crate::{Coverage, Digest, Entry, Error, Genesis, Path, Shard, State, check_certificate};
+use crate::{Digest, Error, Genesis, Shard, State};
 use alloc::vec::Vec;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -110,19 +110,5 @@ impl NetworkPath {
             };
         }
         network_digest(network.shards, node) == network.digest
-    }
-
-    pub fn check_certificate(
-        &self,
-        network: &NetworkState,
-        state: &State,
-        certificate: &Entry,
-        preceding: Option<(&Entry, &Path)>,
-        next: Option<(&Entry, &Path)>,
-    ) -> Coverage {
-        if !self.check(state, network) {
-            return Coverage::NotOnChain;
-        }
-        check_certificate(state, certificate, preceding, next)
     }
 }

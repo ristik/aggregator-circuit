@@ -5,9 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
+checkpoint-verifier = { path = "../verifier" }
 ciborium = "0.2.2"
 hex = "0.4"
-history = { path = "../../crates/history", default-features = false }
+history = { path = "../../crates/history", default-features = false, features = ["input"] }
 join = { path = "../join" }
 native = { path = "../../crates/native" }
 rsmt = { git = "https://github.com/ristik/rugregator", rev = "f262b215e1ed2d8290c0823b6b263ee704aa82ab" }
