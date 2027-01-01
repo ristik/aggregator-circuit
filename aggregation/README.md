@@ -55,6 +55,8 @@ A longer span can be split between any two changes that fit on their own. `fitti
 
 ## Measurements
 
+On x86-64 build everything in this workspace with `RUSTFLAGS="-Ctarget-cpu=native"`, otherwise the provers use no AVX2.
+
 Apple M5 Pro (24 GB), Rust 1.101.0, median of five runs from an empty tree on a machine in use. Proving includes filling the tables and the final check. The two columns are separate runs:
 
 ```
