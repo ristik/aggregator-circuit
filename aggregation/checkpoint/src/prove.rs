@@ -1,12 +1,12 @@
 //! From exported rounds to a network object, by way of the finished pieces in the working
 //! directory: the history of every changed shard, and the list of changed shards so far.
 
-use crate::print;
 use crate::replay::{self, Mode, Start, genesis_for};
+use checkpoint_verifier::verify_checkpoint;
 use history::{Chain, Digest, Entry, Genesis, Shard, State, advance};
 use join::{
-    Anchors, MAX_WEIGHT, NetworkObject, NetworkRole, Proof, Prover, Release, check_network,
-    resume_history, resume_network,
+    Anchors, MAX_WEIGHT, NetworkObject, NetworkRole, Proof, Prover, Release, resume_history,
+    resume_network,
 };
 use std::cell::LazyCell;
 use std::fs::{self, File, TryLockError};
@@ -308,13 +308,13 @@ pub fn run(options: &Options) -> Result<(), String> {
         Some(_) => read(&list_file)?.ok_or("the finished list is gone")?,
         None => NetworkObject::new(NetworkRole::Unchanged, &states, 0, vec![])?.encode(),
     };
-    let checkpoint = check_network(&release, &genesis, &anchors, &object)?;
+    let checkpoint = verify_checkpoint(&genesis, &object)?;
     if checkpoint.ends() != report.states || checkpoint.network() != expected {
         return Err("the checkpoint differs from the replay".into());
     }
     write(&options.object, &object)?;
     println!("seconds={:.1} bytes={}", seconds(), object.len());
-    print(&genesis, &checkpoint);
+    print!("{checkpoint}");
     Ok(())
 }
 
