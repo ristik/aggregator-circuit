@@ -1,0 +1,16 @@
+[package]
+name = "checkpoint"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ciborium = "0.2.2"
+hex = "0.4"
+history = { path = "../../crates/history", default-features = false }
+join = { path = "../join" }
+native = { path = "../../crates/native" }
+rsmt = { git = "https://github.com/ristik/rugregator", rev = "f262b215e1ed2d8290c0823b6b263ee704aa82ab" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+span = { path = ".." }

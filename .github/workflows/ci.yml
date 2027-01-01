@@ -156,6 +156,19 @@ jobs:
       - run: |
           chmod +x target/join-tests
           target/join-tests --test-threads=1 ${{ matrix.tests }}
+  checkpoint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: aggregation
+    env:
+      # As in join-build.
+      RUSTFLAGS: -C target-cpu=x86-64-v3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install
+      - run: cargo clippy --locked --release -p checkpoint --all-targets -- -D warnings
+      - run: cargo test --locked --release -p checkpoint
   c-interface:
     strategy:
       matrix:
