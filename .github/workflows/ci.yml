@@ -190,6 +190,12 @@ jobs:
       - run: cargo build --locked --release -p checkpoint
       - name: Compare the program and the WebAssembly file
         run: node --test verifier/tests/compare.test.mjs
+      - name: Audit tokens with the published SDK
+        working-directory: examples/token-audit
+        run: |
+          npm ci --ignore-scripts
+          npm run check
+          npm test
   c-interface:
     strategy:
       matrix:
